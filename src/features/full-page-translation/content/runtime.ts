@@ -39,6 +39,7 @@ import type {
     TranslationScope,
 } from "@/src/core/translation/public";
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
+import {ENGLISH_IMMERSION_PROFILE,shouldImmerseText} from '@/src/core/config/englishImmersion';
 import { config } from "@/src/services/config/store";
 import type { FullPageTranslationMode } from "@/src/core/config/model";
 import { consumeEagerTranslationBudget } from "@/src/features/full-page-translation/content/eagerTranslation";
@@ -695,6 +696,9 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
             && !/[\r\n]/u.test(firstChild.nodeValue ?? '')
             ? extracted
             : candidateSourceText(candidate, core, {...candidateProtectionOptions, includeInlineCodeForLanguage: true});
+        if (translationConfig.profileId === ENGLISH_IMMERSION_PROFILE && !shouldImmerseText(detectionSource, translationConfig.englishImmersionRatio)) {
+            return {kind: 'unchanged' as const, source: extracted};
+        }
         if (shouldSkipTranslationForTarget(
             detectionSource,
             translationConfig.targetLanguage, translationConfig.excludedLanguages,

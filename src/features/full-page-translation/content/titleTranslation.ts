@@ -11,6 +11,7 @@
 import {hasDistinctTargetTranslation as hasDistinctTranslation} from '@/src/core/translation/targetResult';
 import {translateText} from '@/src/services/translation/client';
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
+import {ENGLISH_IMMERSION_PROFILE,shouldImmerseText} from '@/src/core/config/englishImmersion';
 import {createSnapshotTranslateOptions, type FullPageTranslationConfigSnapshot} from './translationRequest';
 import {registerPageTitleTranslationView} from './pageTitleSource';
 
@@ -49,6 +50,7 @@ async function translateCurrentTitle(active: TitleTranslationState): Promise<voi
     const generation = active.generation;
     const {prefix, body} = splitLeadingUnreadBadge(source);
     if (!body.trim()) return;
+    if(active.snapshot.profileId===ENGLISH_IMMERSION_PROFILE&&!shouldImmerseText(body,active.snapshot.englishImmersionRatio))return;
     // 与正文一致：已是目标语言或命中会话排除列表的标题不再发请求。
     if (shouldSkipTranslationForTarget(body, active.snapshot.targetLanguage, active.snapshot.excludedLanguages)) return;
 

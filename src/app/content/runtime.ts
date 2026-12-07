@@ -53,6 +53,9 @@ import {consumeArxivPaperReading, mountPaperReading, waitForPaperReadingDom} fro
 import {translate} from '@/src/core/i18n';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import {mountWritingShortcut} from '@/src/features/writing-assistant/shortcutRuntime';
+import {ENGLISH_IMMERSION_PROFILE} from '@/src/core/config/englishImmersion';
+import {mountEnglishImmersion} from '@/src/features/english-immersion/content';
+import {getFullPageTranslationFrameState} from '@/src/features/full-page-translation/public';
 export async function startContentApp(ctx: ContentScriptContext,
     capabilities: BrowserCapabilities = browserCapabilities): Promise<void> {
     if (isRawXmlContentDocument(document) || ctx.isInvalid) return;
@@ -126,6 +129,13 @@ export async function startContentApp(ctx: ContentScriptContext,
         pageAvailability?.disposeVideoSubtitlePage(); removePageStyles?.(); removePageStyles = null;
         syncBilingualSentenceHighlight(document, false);
     };
+    const immersionEnabled = () => import.meta.env.BROWSER !== 'userscript' && config.englishImmersionEnabled === true;
+    const immersionSignature = () => JSON.stringify([immersionEnabled(),config.englishImmersionRatio,config.englishImmersionUseFreeTranslation]);
+    let previousImmersionSignature = immersionSignature();
+    const startAutoTranslation = () => immersionEnabled() ? autoTranslateEnglishPage({
+        profileId:ENGLISH_IMMERSION_PROFILE,sourceLanguage:'auto',targetLanguage:'en',displayMode:'single',scope:'all',fullPageMode:'viewport',
+        englishImmersionRatio:config.englishImmersionRatio,...(config.englishImmersionUseFreeTranslation?{service:'freeTranslation'}:{}),
+    }) : autoTranslateEnglishPage();
     let routeChangeHandler: ReturnType<typeof createContentRouteChangeHandler> | undefined;
     const activatePageFeatures = async (): Promise<void> => {
         if (!isPageRuntimeEnabled() || featureController) return;
@@ -135,6 +145,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         syncBilingualSentenceHighlight(document, config.bilingualSentenceHighlightEnabled === true, config.bilingualSentenceHighlightStyle, config.bilingualSentenceHighlightAppearance);
         const activationController = new AbortController();
         featureController = activationController;
+        if (import.meta.env.BROWSER !== 'userscript') mountEnglishImmersion(activationController.signal);
         const isActivationCurrent = () => isPageRuntimeEnabled() && featureController === activationController
             && !activationController.signal.aborted;
         if (import.meta.env.BROWSER !== 'userscript') {
@@ -149,7 +160,7 @@ export async function startContentApp(ctx: ContentScriptContext,
                 onPdfOpenFailed: () => showPageNotice(translate('document.paperReading.openFailed', config.uiLanguage),
                     'error', {key: 'paper-reading', signal}),
             });
-            if (paperReadingRequested) {
+            if (paperReadingRequested && !immersionEnabled()) {
                 paperReadingRequested = false;
                 startBilingual();
             }
@@ -199,10 +210,10 @@ export async function startContentApp(ctx: ContentScriptContext,
     pageAvailability = createContentPageAvailabilityRuntime({
         isEnabled: isPageRuntimeEnabled, isPageFeaturesActive: () => featureController !== null,
         isVideoPage: () => import.meta.env.BROWSER !== 'userscript' && isDedicatedVideoPage(window.location),
-        shouldAutomaticallyTranslate: () => siteRules.shouldAutoTranslate(window.location.href),
+        shouldAutomaticallyTranslate: () => immersionEnabled() || siteRules.shouldAutoTranslate(window.location.href),
         getPageIdentity: () => window.location.href, isFullPageTranslationActive,
         setMainWorldBridgesEnabled: (enabled) => setMainWorldBridgesEnabled(document, enabled),
-        activatePageFeatures, disposePageFeatures, mountVideoSubtitle: mountLazyVideoSubtitle, autoTranslate: autoTranslateEnglishPage,
+        activatePageFeatures, disposePageFeatures, mountVideoSubtitle: mountLazyVideoSubtitle, autoTranslate: startAutoTranslation,
     });
     const applySiteDisabledState = async (disabled: boolean): Promise<void> => {
         if (cleanedUp) return;
@@ -267,6 +278,14 @@ export async function startContentApp(ctx: ContentScriptContext,
         if (!isPageRuntimeEnabled()) return;
         pageTranslationFont?.set(nextConfig.browserDefaultTranslationFont === true);
         void activePageFeatureRegistry?.reconcileEnabled();
+        const nextImmersionSignature=immersionSignature();
+        if(nextImmersionSignature!==previousImmersionSignature){
+            previousImmersionSignature=nextImmersionSignature;
+            if(immersionEnabled()||getFullPageTranslationFrameState().translationConfig?.profileId===ENGLISH_IMMERSION_PROFILE){
+                restoreOriginalContent();
+                if(immersionEnabled()||siteRules.shouldAutoTranslate(window.location.href))startAutoTranslation();
+            }
+        }
         // 关闭“始终翻译”不撤销当前会话；同页同值回声不会再次启动。
         pageAvailability!.refreshAutoTranslation();
     }));

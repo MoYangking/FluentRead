@@ -54,6 +54,9 @@
           </div>
         </div>
         <div v-else class="fr-translation-container">
+          <div v-if="immersionStats && isWordSelection" class="fr-immersion-word-stats" style="padding:8px 0;font-size:12px;line-height:1.6" aria-live="polite">
+            {{immersionStats.word}} · 累计遇见 {{immersionStats.seen}} 次 · 今日 {{immersionStats.today}} 次 · 主动查询 {{immersionStats.lookups}} 次 · {{immersionStats.pages}} 个网页<span v-if="immersionStats.levels.length"> · {{immersionStats.levels.join(', ')}}</span>
+          </div>
           <section v-if="isWordSelection && (wordCard || isWordCardLoading)" class="fr-word-learning-card" aria-label="单词学习卡">
             <div v-if="isWordCardLoading && !wordCard" class="fr-word-card-loading" role="status"><span :class="['fr-loading-spinner', { 'fr-static': !config.animations }]" aria-hidden="true" /><span>{{ hasDistinctTranslationResult ? '译文已显示，正在补充词典…' : '正在查询词典，译文会先显示…' }}</span></div>
             <template v-else-if="wordCard">
@@ -329,6 +332,8 @@ import DictionaryCardTools from './DictionaryCardTools.vue';
 import {EMPTY_DICTIONARY_FIELDS} from '@/src/core/config/dictionaryWorkspace';
 import {normalizeDictionaryWord} from '../dictionary/model';
 import { isSingleEnglishWord, normalizeEnglishWord } from '@/src/features/selection-translation/services/wordNormalization';
+import {immersionRootsFromEvent,isImmersionTranslationRange} from '@/src/features/full-page-translation/content/public';
+import {IMMERSION_MESSAGE,immersionLemma,type ImmersionWordView} from '@/src/features/english-immersion/model';
 import { buildSelectionTargetOptions, calculateSelectionPopupPosition, chooseSelectionRect, collectEventShadowRoots, filterSelectionClientRects, getSelectionPopupAnchor, getEditableSelectionRoot, getSelectionPresentationDelayRemaining, readSelectionParts, resolveActiveSelection, resolveSelectionDirection, translateSelectionParts, normalizeSpeechLanguage, reconcileSelectionPresentation, resolveSelectionDictionaryFallback, resolveSelectionVocabularyAnswer, selectionReverseTarget, selectionTargetShortLabel, SelectionRequestTokenGate, shouldIgnoreSelection, summarizeSelectionContext, type SelectionAnswerCandidate, type SelectionContentRequest, type SelectionRect, type SelectionTextPart } from '@/src/features/selection-translation/core';
 import {
   createSelectionTtsClientRequestId,
@@ -559,6 +564,9 @@ const currentAudioKind = ref<AudioKind | null>(null);
 const currentAudioText = ref('');
 const currentAudioKey = ref('');
 const wordCard = ref<WordCardData | null>(null);
+const immersionStats=ref<ImmersionWordView|null>(null);
+let immersionLookupOwner=0;
+let immersionAutoSaveRequest: {owner:number;word:string}|null=null;
 const isWordCardLoading = ref(false);
 const isWordCardSupportLoading = ref(false);
 const wordCardError = ref('');
@@ -714,20 +722,20 @@ const selectionSettings = computed(() => {
   // 的配置变化立即刷新当前选词界面，无需重新加载页面。
   selectionConfigVersion.value;
   return {
-    trigger: config.selectionTranslatorTrigger,
+    trigger: config.englishImmersionEnabled ? 'contextMenu' : config.selectionTranslatorTrigger,
     customHotkey: config.customSelectionTranslatorHotkey,
     delay: config.selectionTranslatorDelay,
     autoDismiss: config.selectionTranslatorAutoDismiss,
     mode: config.selectionTranslatorMode,
     theme: config.theme,
-    from: config.from,
-    to: config.to,
+    from: config.englishImmersionEnabled ? 'auto' : config.from,
+    to: config.englishImmersionEnabled ? 'zh-Hans' : config.to,
     bidirectional: config.selectionTranslatorBidirectional,
     dictionarySource: extensionDictionaryWorkspace && config.selectionDictionaryRecipe ? JSON.stringify([config.selectionDictionaryRecipe, config.selectionDictionaryWorkspace?.revision, config.selectionDictionaryWorkspace?.recipes.find(item => item.id === config.selectionDictionaryRecipe)]) : config.selectionDictionarySource,
     dictionaryRecipe: extensionDictionaryWorkspace ? config.selectionDictionaryRecipe || '' : '',
     dictionaryWorkspace: extensionDictionaryWorkspace ? config.selectionDictionaryWorkspace : undefined,
-    service: config.selectionTranslationService || config.service,
-    modelOverride: getFeatureModelOverrideById(config, 'selection', config.selectionTranslationService || config.service),
+    service: config.englishImmersionEnabled && config.englishImmersionUseFreeTranslation ? 'freeTranslation' : config.selectionTranslationService || config.service,
+    modelOverride: config.englishImmersionEnabled && config.englishImmersionUseFreeTranslation ? undefined : getFeatureModelOverrideById(config, 'selection', config.selectionTranslationService || config.service),
     model: `${getFeatureModelOverrideById(config, 'selection', config.selectionTranslationService || config.service) || config.model?.[config.selectionTranslationService || config.service] || ''}:${getFeatureModelOverrideById(config, 'selection', config.selectionTranslationService || config.service) ? '' : (config.customModel?.[config.selectionTranslationService || config.service] || '')}`,
   };
 });
@@ -839,7 +847,7 @@ function getComposedEventTarget(event: Event): EventTarget | null {
 }
 
 function rememberEventShadowRoots(event: Event | null | undefined): void {
-  const roots = collectEventShadowRoots(event, document);
+  const roots = [...new Set([...collectEventShadowRoots(event, document),...(config.englishImmersionEnabled?immersionRootsFromEvent(event):[])])];
   if (roots.length === 0) return;
   const merged = [...roots];
   for (const existing of recentShadowRoots) {
@@ -852,7 +860,7 @@ function rememberEventShadowRoots(event: Event | null | undefined): void {
 }
 
 function getCandidateShadowRoots(event?: Event): ShadowRoot[] {
-  const roots = collectEventShadowRoots(event, document);
+  const roots = [...new Set([...collectEventShadowRoots(event, document),...(config.englishImmersionEnabled?immersionRootsFromEvent(event):[])])];
   const pruned: ShadowRoot[] = [];
   for (const existing of recentShadowRoots) {
     if (existing.host?.isConnected && existing.host.ownerDocument === document) pruned.push(existing);
@@ -882,7 +890,7 @@ function readSelectionSnapshot(explicitRange?: Range, event?: Event): SelectionS
     if (!explicitRange && !resolved) return null;
     const range = (explicitRange ?? resolved!.range).cloneRange();
     if (!isSelectionRangeConnected(range)
-      || (props.selectionAdapter ? !props.selectionAdapter.acceptsRange(range) : shouldIgnoreSelection(range, true))) return null;
+      || (props.selectionAdapter ? !props.selectionAdapter.acceptsRange(range) : (shouldIgnoreSelection(range, true) && !(config.englishImmersionEnabled && isImmersionTranslationRange(range))))) return null;
     const nativeText = resolved ? resolved.nativeText : range.toString();
     const sourceText = props.selectionAdapter?.extractText?.(range, nativeText) ?? nativeText;
     const parts = props.selectionAdapter?.normalizeText
@@ -1006,6 +1014,7 @@ function clearCopyFeedback(): void {
 }
 
 function resetSelectionContentState(clearSelectionText = false): void {
+  immersionLookupOwner++;immersionStats.value=null;immersionAutoSaveRequest=null;
   clearReadingKeyboardFocus();
   translationRequestId += 1;
   translationAbortController?.abort();
@@ -1752,7 +1761,11 @@ function requestSelectionContent(text: string): void {
 }
 
 function vocabularySourceLanguage(request: SelectionContentRequest): string {
-  return request.sourceLanguage && request.sourceLanguage !== 'auto' ? request.sourceLanguage : detectlang(request.text);
+  return config.englishImmersionEnabled&&normalizeEnglishWord(request.text)?'en':request.sourceLanguage && request.sourceLanguage !== 'auto' ? request.sourceLanguage : detectlang(request.text);
+}
+
+function vocabularyTerm(request: SelectionContentRequest):string {
+  return config.englishImmersionEnabled ? immersionLemma(request.text)||request.text : request.text;
 }
 
 async function refreshVocabularySaved(request: SelectionContentRequest): Promise<void> {
@@ -1763,7 +1776,7 @@ async function refreshVocabularySaved(request: SelectionContentRequest): Promise
   }
   const requestToken = vocabularyLookupGate.begin();
   try {
-    const response = await browser.runtime.sendMessage({type: VOCABULARY_BOOK_MESSAGE, action: 'getByTerm', term: request.text, sourceLanguage: vocabularySourceLanguage(request)}) as VocabularyBookResponse<unknown | null>;
+    const response = await browser.runtime.sendMessage({type: VOCABULARY_BOOK_MESSAGE, action: 'getByTerm', term: vocabularyTerm(request), sourceLanguage: vocabularySourceLanguage(request)}) as VocabularyBookResponse<unknown | null>;
     if (!vocabularyLookupGate.isCurrent(requestToken) || !isContentRequestCurrent(request)) return;
     isVocabularySaved.value = response?.success === true && Boolean(response.data);
   } catch {
@@ -1826,7 +1839,7 @@ async function saveVocabularyEntry(event: MouseEvent): Promise<void> {
       type: VOCABULARY_BOOK_MESSAGE,
       action: 'upsert',
       input: {
-        term: contentRequest.text,
+        term: vocabularyTerm(contentRequest),
         sourceLanguage: vocabularySourceLanguage(contentRequest),
         targetLanguage: contentRequest.targetLanguage,
         translation: answer,
@@ -2878,7 +2891,7 @@ function revalidateCapturedContextMenuSelection(captured: ContextMenuSelection |
     const {range} = captured.snapshot;
     // 快照跨菜单等待仍须属于当前文档、保有原文并再次通过敏感区域规则；裸 selectionText 永远不作为翻译来源。
     if (!isSelectionRangeConnected(range) || range.toString() !== captured.rangeText
-      || (props.selectionAdapter ? !props.selectionAdapter.acceptsRange(range) : shouldIgnoreSelection(range, true))) return null;
+      || (props.selectionAdapter ? !props.selectionAdapter.acceptsRange(range) : (shouldIgnoreSelection(range, true) && !(config.englishImmersionEnabled && isImmersionTranslationRange(range))))) return null;
     return captured.snapshot;
   } catch {
     return null;
@@ -2960,8 +2973,33 @@ function translateSelectionFromContextMenu(selectionText?: string): boolean {
   suppressSelectionUntil = 0;
   isSelecting = false;
   applySelection(next, true, false, true);
+  if(showTooltip.value && config.englishImmersionEnabled && !isPrivateContext && normalizeEnglishWord(next.text)) {
+    const word=next.text,owner=++immersionLookupOwner;
+    immersionAutoSaveRequest={owner,word};
+    void browser.runtime.sendMessage({type:IMMERSION_MESSAGE,action:'lookup',word}).then((response:{success?:boolean;data?:ImmersionWordView})=>{
+      if(owner===immersionLookupOwner&&showTooltip.value&&selectedText.value===word&&response?.success&&response.data)immersionStats.value=response.data;
+    }).catch(error=>console.warn('[FluentRead] 英语查词统计未保存',error));
+    void maybeAutoSaveImmersionWord();
+  }
   return showTooltip.value;
 }
+
+async function maybeAutoSaveImmersionWord():Promise<void>{
+  const pending=immersionAutoSaveRequest,request=currentContentRequest.value,answer=vocabularyAnswer.value;
+  if(!pending||pending.owner!==immersionLookupOwner||!request||request.text!==pending.word||!answer||!config.englishImmersionEnabled
+    ||!config.englishImmersionAutoSave||!config.vocabularyBookEnabled||isPrivateContext||!showTooltip.value||!/[\p{Script=Han}]/u.test(answer))return;
+  immersionAutoSaveRequest=null;
+  const term=immersionLemma(pending.word);if(!term)return;
+  try{
+    const previous=await browser.runtime.sendMessage({type:VOCABULARY_BOOK_MESSAGE,action:'getByTerm',term,sourceLanguage:'en'}) as VocabularyBookResponse<unknown|null>;
+    if(!previous?.success||pending.owner!==immersionLookupOwner||!showTooltip.value||!config.englishImmersionEnabled||!config.englishImmersionAutoSave)return;
+    if(previous.data){isVocabularySaved.value=true;return;}
+    const response=await browser.runtime.sendMessage({type:VOCABULARY_BOOK_MESSAGE,action:'upsert',input:{term,sourceLanguage:'en',targetLanguage:'zh-Hans',translation:answer,
+      phonetic:wordCard.value?.phonetics.find(item=>item.text)?.text||'',partOfSpeech:wordCard.value?.meanings.map(meaning=>meaning.partOfSpeech)||[]}}) as VocabularyBookResponse<unknown>;
+    if(response?.success&&pending.owner===immersionLookupOwner&&showTooltip.value){isVocabularySaved.value=true;showNotice('已自动加入生词本','open-vocabulary');}
+  }catch(error){console.warn('[FluentRead] 自动收藏失败',error);}
+}
+watch(vocabularyAnswer,()=>{void maybeAutoSaveImmersionWord();});
 
 function closeTooltip(): void {
   const tooltip = tooltipRef.value;

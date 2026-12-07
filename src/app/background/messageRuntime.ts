@@ -5,6 +5,8 @@
  * 模块边界：本文件是 composition root，只决定依赖装配和监听生命周期，不实现各 feature 的业务算法、provider 协议或存储事务；具体实现均来自 features、services、providers 与 platform。
  */
 import {getFreeTranslationWeightSnapshot, createProviderTestRuntimeHandlers} from './providerRuntime';
+import {createEnglishImmersionHandler} from '@/src/features/english-immersion/background';
+import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
 import {createPersonalCorrectionRuntimeHandlers} from './personalCorrectionRuntime';
 import {createChatGPTPlanHandler} from './chatgptPlanRuntime';
 import {config, configReady} from '@/src/services/config/store';
@@ -79,6 +81,8 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
     );
     const handlers: Array<BackgroundMessageHandler<BackgroundRuntimeContext>> = [
         createDictionaryRuntimeHandler(),
+        createEnglishImmersionHandler<BackgroundRuntimeContext>({trustedSettings:sender=>isTrustedSettingsSender(sender,browser.runtime.id,browser.runtime.getURL('/options.html')),
+            saved:()=>vocabularyBook.list({sourceLanguage:'en',order:'recent'})}),
         ...createDocumentNavigationHandlers(),
         ...createPersonalCorrectionRuntimeHandlers<BackgroundRuntimeContext>(tabBroadcast),
         createChatGPTPlanHandler(),
@@ -116,8 +120,8 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         createSelectionWordLookupHandler({
             lookupWord: lookupSelectionDictionary,
             getDefaultTargetLanguage: () => config.to,
-            translate: (request) => translateWithCache({...request, serviceOverride: config.selectionTranslationService || config.service,
-                ...(getFeatureModelOverrideById(config, 'selection') ? {modelOverride: getFeatureModelOverrideById(config, 'selection')} : {})}),
+            translate: (request) => translateWithCache({...request, serviceOverride: config.englishImmersionEnabled && config.englishImmersionUseFreeTranslation ? 'freeTranslation' : config.selectionTranslationService || config.service,
+                ...(!(config.englishImmersionEnabled && config.englishImmersionUseFreeTranslation) && getFeatureModelOverrideById(config, 'selection') ? {modelOverride: getFeatureModelOverrideById(config, 'selection')} : {})}),
             warn: (message, error) => console.warn(message, error),
         }),
         createSelectionPageZoomHandler(selectionPageZoom.getZoom),

@@ -18,6 +18,7 @@ export interface ContextMenuTitleContext {
     readonly targetLanguage: string;
     /** 全文翻译快捷键的紧凑显示名；为空时不展示快捷键。 */
     readonly shortcut: string;
+    readonly englishImmersion?: boolean;
 }
 
 const TRANSLATE_ACTION_KEYS: Readonly<Record<ContextMenuActionId, string>> = {
@@ -53,7 +54,9 @@ export function renderContextMenuTitle(
     presentation: ContextMenuItemPresentation,
     context: ContextMenuTitleContext,
 ): string {
-    const title = baseTitle(presentation, context.language);
+    const title = context.englishImmersion && presentation.action === 'translateSelection' && presentation.title.state === 'translate'
+        ? (context.language.toLowerCase().startsWith('zh') ? '查看释义 / 翻译选中文本' : 'Look up word / translate selection')
+        : baseTitle(presentation, context.language);
     const shortcut = context.shortcut.trim();
     if (presentation.title.withShortcut && shortcut) {
         return translate('contextMenu.withShortcut', context.language, {title, shortcut});

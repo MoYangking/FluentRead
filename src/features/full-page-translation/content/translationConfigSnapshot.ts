@@ -37,12 +37,15 @@ export interface FullPageTranslationConfigSnapshot {
     /** 调用入口冻结的展示设置；外部手工快照缺省沿用 renderer 的当前设置。 */
     longParagraphLineBreak?: boolean;
     translationBeforeOriginal?: boolean;
+    englishImmersionRatio?: number;
     profileId?: string;
     requestOverridesApplied?: true;
 }
 
 /** 单次快捷翻译可覆盖的公开请求维度；未提供的字段继续跟随全局网页设置。 */
 export interface PageTranslationConfigOverrides {
+    sourceLanguage?: string;
+    englishImmersionRatio?: number;
     glossaryIds?: readonly string[] | null;
     service?: string;
     model?: string;

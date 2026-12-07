@@ -33,7 +33,7 @@ function invalidatePageTranslation(): void {
  * 新阈值、范围和排除标签在下一次发现时生效；返回值说明本次是否真的改变了取值。
  */
 export function applyCoreTranslationPreferences(source: Config): boolean {
-    const minimumLength = setMinimumTranslationTextLength(source.minTranslationTextLength);
+    const minimumLength = setMinimumTranslationTextLength(source.englishImmersionEnabled ? 1 : source.minTranslationTextLength);
     const sidebarRegions = source.sidebarTranslationEnabled === true;
     setCurrentTranslationSidebarRegions(sidebarRegions);
     const excludedSelectors = JSON.stringify(setCurrentTranslationExcludedSelectors(source.excludedTags));

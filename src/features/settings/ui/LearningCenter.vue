@@ -67,6 +67,7 @@
     <div class="fr-learning-center-body">
       <VocabularyBook v-if="activeTab === 'saved'" :is-visible="isPanelVisible" @navigate="emit('navigate', $event)" />
       <MaterialWorkspace v-else-if="materialWorkspaceAvailable && activeTab === 'materials'" :is-visible="isPanelVisible" @navigate="emit('navigate', $event)" @open-tab="activeTab = $event" />
+      <EnglishImmersionPanel v-else-if="activeTab === 'immersion' && materialWorkspaceAvailable" :is-visible="isPanelVisible" />
       <HarnessReadingHistory v-else-if="activeTab === 'history'" :is-visible="isPanelVisible" />
       <LearningMemoryManager v-else :enabled="memoryEnabled" :is-visible="isPanelVisible" @navigate="emit('navigate', $event)" />
     </div>
@@ -110,8 +111,8 @@ onDeactivated(() => {keptAliveVisible.value = false; cancelPendingTabFocus()})
 
 const materialWorkspaceAvailable = browserCapabilities.browser !== 'userscript'
 function resolveTab(tab?: string): string | undefined {
-  if (tab === 'materials' && !materialWorkspaceAvailable) return 'saved'
-  return tab && ['saved', 'materials', 'history', 'memory'].includes(tab) ? tab : undefined
+  if ((tab === 'materials' || tab === 'immersion') && !materialWorkspaceAvailable) return 'saved'
+  return tab && ['saved', 'materials', 'history', 'memory', 'immersion'].includes(tab) ? tab : undefined
 }
 const activeTab = ref(resolveTab(props.initialTab) ?? 'saved')
 watch(() => props.initialTab, tab => {
@@ -125,6 +126,7 @@ const PanelLoadError = () => h('div', {class: 'fr-learning-load', role: 'alert'}
   h('button', {type: 'button', onClick: () => emit('reload', activeTab.value)}, t('learning.reloadPage')),
 ])
 
+const EnglishImmersionPanel=defineAsyncComponent({loader:()=>import('@/src/features/english-immersion/EnglishImmersionPanel.vue'),loadingComponent:PanelLoading,errorComponent:PanelLoadError});
 const VocabularyBook = vocabularyUi.VocabularyBook
 const MaterialWorkspace = defineAsyncComponent({
   loader: async () => 'loadMaterialWorkspace' in vocabularyUi && typeof vocabularyUi.loadMaterialWorkspace === 'function'
@@ -161,6 +163,7 @@ onBeforeUnmount(() => {
 
 const tabs = computed(() => [
   {value: 'saved', icon: 'book', label: lc.value['tabs.saved'], tooltip: lc.value['tabs.savedTip']},
+  ...(materialWorkspaceAvailable ? [{value:'immersion',icon:'book',label:language.value.toLowerCase().startsWith('zh')?'英语沉浸':'English immersion',tooltip:language.value.toLowerCase().startsWith('zh')?'自动英语学习与遇见统计':'English immersion and vocabulary statistics'}] : []),
   ...(materialWorkspaceAvailable ? [{value: 'materials', icon: 'card', label: lc.value['tabs.materials'], tooltip: lc.value['tabs.materialsTip']}] : []),
   {value: 'history', icon: 'history', label: lc.value['tabs.history'], tooltip: lc.value['tabs.historyTip']},
   {value: 'memory', icon: 'pen', label: lc.value['tabs.memory'], tooltip: lc.value['tabs.memoryTip']},

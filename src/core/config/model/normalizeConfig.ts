@@ -9,6 +9,7 @@
 import {isSensitiveConfigKey} from '../sensitiveKeys';
 import {cloneConfigValue} from './clone';
 import {Config} from './configClass';
+import {normalizeImmersionRatio} from '../englishImmersion';
 import {normalizeAppearanceAndReadingConfig} from './normalizeAppearanceAndReading';
 import {normalizeInputAndShortcutsConfig} from './normalizeInputAndShortcuts';
 import {normalizeProvidersAndLimitsConfig} from './normalizeProvidersAndLimits';
@@ -66,5 +67,9 @@ export function normalizeConfig(value: unknown): Config {
     normalizeAppearanceAndReadingConfig(normalized, source);
     normalizeVideoAndMediaConfig(normalized, source);
     normalizeInputAndShortcutsConfig(normalized, source);
+    normalized.englishImmersionEnabled = source.englishImmersionEnabled === true;
+    normalized.englishImmersionRatio = normalizeImmersionRatio(source.englishImmersionRatio);
+    normalized.englishImmersionAutoSave = source.englishImmersionAutoSave !== false;
+    normalized.englishImmersionUseFreeTranslation = source.englishImmersionUseFreeTranslation !== false;
     return normalized;
 }

@@ -73,6 +73,7 @@ export function readContextMenuSettings(source: ContextMenuConfigSource = config
         language,
         targetLanguage: '',
         shortcut,
+        englishImmersion:source.englishImmersionEnabled===true,
     };
     const enabled = pluginOn && source.contextMenuEnabled !== false;
     const toolbarQuickPanel = source.toolbarClickAction === 'translate';
@@ -83,7 +84,7 @@ export function readContextMenuSettings(source: ContextMenuConfigSource = config
         toggles,
         display,
         titleContext,
-        signature: JSON.stringify([enabled, toggles, language, toolbarQuickPanel, showShortcut, shortcut]),
+        signature: JSON.stringify([enabled, toggles, language, toolbarQuickPanel, showShortcut, shortcut, source.englishImmersionEnabled]),
         disabledDomainsSignature,
     };
 }
