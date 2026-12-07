@@ -3601,7 +3601,7 @@ function restoreSelectionSource(): void {
   try {
     if (isSelectionRangeConnected(current.range)
       && (typeof current.rangeText !== 'string' || current.range.toString() === current.rangeText)
-      && (props.selectionAdapter ? props.selectionAdapter.acceptsRange(current.range) : !shouldIgnoreSelection(current.range, true))) return;
+      && (props.selectionAdapter ? props.selectionAdapter.acceptsRange(current.range) : !shouldIgnoreSelection(current.range, true) || (config.englishImmersionEnabled && isImmersionTranslationRange(current.range)))) return;
   } catch {
     // 已销毁的来源适配器与失效 Range 同样按来源丢失处理，不能阻断页面恢复。
   }
