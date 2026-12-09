@@ -56,6 +56,25 @@ jobs:
           path: dist/FluentRead-English-Immersion-Chrome.zip
           if-no-files-found: error
           retention-days: 30
+  browser-regression:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          name: fluentread-english-immersion-chrome
+          path: dist
+      - name: Extract actual Chrome artifact
+        run: |
+          mkdir -p .output/chrome-mv3
+          unzip -q dist/FluentRead-English-Immersion-Chrome.zip -d .output/chrome-mv3
       - name: Install isolated Chromium regression tools
         run: |
           npm install --prefix "$RUNNER_TEMP/fr-browser" --no-save --no-package-lock playwright@1.56.1
