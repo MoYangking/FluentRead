@@ -13,6 +13,8 @@
       <label><input type="checkbox" :checked="settings.autoSave" @change="save({englishImmersionAutoSave:($event.target as HTMLInputElement).checked})"> 主动右键查询并获得释义后，将新单词自动收藏</label>
     </fieldset>
     <p class="fr-immersion-note">遇见 = 词进入前台可视区域；同一天同一页面相同文字位置只计一次。右键查询与成功显示中文释义的悬停查询分别统计；同一位置短时间重复悬停不重复计数。词形合并采用保守规则；掌握状态来自原有生词本复习。统计不保存网页地址原文、标题或整页内容，不在无痕窗口记录。</p>
+    <p v-if="saveError" role="alert">{{ saveError }}</p>
+    <p v-else-if="saveMessage" role="status" class="fr-immersion-save-status">{{saveMessage}}</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <div v-if="summary" class="fr-immersion-totals">
       <div><strong>{{summary.encountered}}</strong>接触词汇</div><div><strong>{{summary.encounters}}</strong>累计遇见</div>
@@ -51,11 +53,12 @@
 import {onBeforeUnmount,onMounted,ref} from 'vue';
 import browser from 'webextension-polyfill';
 import {config,configReady,subscribeConfig,requestConfigPatch} from '@/src/services/config/store';
+import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
 import type {Config} from '@/src/core/config/model';
 import {IMMERSION_MESSAGE,IMMERSION_LEVELS,type ImmersionReply,type ImmersionSummary} from './model';
 const props=defineProps<{isVisible?:()=>boolean}>();
 const readSettings=()=>({enabled:config.englishImmersionEnabled,ratio:config.englishImmersionRatio,hover:config.englishImmersionHoverEnabled,hoverDelay:config.englishImmersionHoverDelay,free:config.englishImmersionUseFreeTranslation,autoSave:config.englishImmersionAutoSave});
-const settings=ref(readSettings()),busy=ref(false),error=ref(''),summary=ref<ImmersionSummary|null>(null);
+const settings=ref(readSettings()),busy=ref(false),error=ref(''),saveError=ref(''),saveMessage=ref(''),summary=ref<ImmersionSummary|null>(null);
 const search=ref(''),sort=ref('seen'),level=ref(''),offset=ref(0);
 let active=true,revision=0,timer:number|undefined,poll:number|undefined;
 const unsubscribe=subscribeConfig(()=>{settings.value=readSettings();});
@@ -65,9 +68,16 @@ async function send<T>(action:string,fields:Record<string,unknown>={}):Promise<T
     return result.data as T;
 }
 async function save(patch:Partial<Config>){
-    if(busy.value)return;busy.value=true;error.value='';
-    try{await requestConfigPatch(patch);settings.value=readSettings();}
-    catch(cause){error.value=String(cause);}finally{busy.value=false;}
+    if(busy.value)return;busy.value=true;saveError.value='';saveMessage.value='';
+    try{
+        await configReady;
+        // Options pages are configuration clients, never storage write owners. Keep the
+        // existing background CAS/revision protocol, including for in-page settings.
+        await requestConfigPatch(patch,sendRuntimeMessage);
+        saveMessage.value='设置已保存';
+    }
+    catch(cause){saveError.value=String(cause);}
+    finally{settings.value=readSettings();busy.value=false;}
 }
 function setEnabled(enabled:boolean) {
     // 明示开启所需既有功能，避免建立第二套右键、词书或翻译配置。

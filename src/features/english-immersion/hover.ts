@@ -3,12 +3,11 @@ import browser from 'webextension-polyfill';
 import {config,subscribeConfig} from '@/src/services/config/store';
 import {translateText} from '@/src/services/translation/client';
 import {readVisibleTranslationRoot,isImmersionTranslationRange} from '@/src/features/full-page-translation/content/public';
-import {shouldIgnoreSelection} from '@/src/features/selection-translation/domain/selectionFilter';
 import type {WordCardData} from '@/src/features/selection-translation/services/wordCardMerge';
 import {IMMERSION_MESSAGE,immersionLemma,immersionTokens,type ImmersionWordView} from './model';
 import {chineseHoverDefinition,hoverTokensAtOffset,type HoverDefinition,type HoverToken} from './hoverWord';
 
-const BLOCKED='input,textarea,select,option,script,style,pre,code,kbd,samp,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[hidden],[inert],[aria-hidden="true"],[data-fluent-read-ui],[id^="fluent-read-"]';
+const BLOCKED='input,textarea,select,option,script,style,pre,code,kbd,samp,svg,math,canvas,video,audio,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[hidden],[inert],[aria-hidden="true"],[data-fluent-read-ui],[id^="fluent-read-"],.fluent-read-loading,.fluent-read-retry-wrapper';
 const CACHE_LIMIT=300, CACHE_TTL=30*60_000, MISS_TTL=30_000, REVISIT_DELAY=3000;
 type Point={x:number;y:number};
 type Hit={node:Text;token:HoverToken;rect:DOMRect};
@@ -32,10 +31,13 @@ function wordHit(node:Text,token:HoverToken,point:Point):Hit|null{
     range.setStart(node,token.offset);range.setEnd(node,token.offset+token.length);
     const root=node.getRootNode();
     const owned=root instanceof ShadowRoot&&readVisibleTranslationRoot(root.host)===root;
-    // A trusted registered translation slot is the only exception to the existing selection guards.
-    // Ordinary navigation labels are readable; inputs, editable content and extension UI are never read.
+    // Selection guards intentionally reject translated and no-translate artifacts; those
+    // rules are not appropriate for read-only single-word hit testing. Never read a slot's
+    // light-DOM original or the temporary restored-original span.
     if(owned&&!isImmersionTranslationRange(range))return null;
-    if(!owned&&shouldIgnoreSelection(range,false)&&!node.parentElement?.closest('button,[role="button"],[role="menuitem"],[role="tab"]'))return null;
+    if(!owned&&node.parentElement?.closest('.fluent-read-single-slot'))return null;
+    const bilingual=node.parentElement?.closest('.fluent-read-bilingual-content');
+    if(bilingual&&!/^en(?:-|$)/iu.test(bilingual.getAttribute('lang')||''))return null;
     const rect=Array.from(range.getClientRects()).find(item=>contains(item,point));
     return rect?{node,token,rect}:null;
 }
@@ -67,10 +69,23 @@ function fromTranslatedRoot(root:ShadowRoot,point:Point):Hit|null{
     return null;
 }
 function hitAt(point:Point,path:EventTarget[]):Hit|null{
-    const elements=path.filter((item):item is Element=>item instanceof Element);
-    if(!elements.length||!safeElement(elements[0]))return null;
-    const translated=elements.map(readVisibleTranslationRoot).find(root=>Boolean(root));
-    const roots=[...new Set([...elements.map(element=>element.shadowRoot).filter((root):root is ShadowRoot=>Boolean(root)),...(translated?[translated]:[])])];
+    // Re-read the current hit surface; closed roots retarget pointer events to their host,
+    // and a framework may have replaced a node since the last event. Never trust a stale path.
+    const surface=document.elementFromPoint(point.x,point.y);
+    if(!surface||!safeElement(surface))return null;
+    const elements:Element[]=[];
+    for(let element:Element|null=surface;element;){
+        elements.push(element);
+        const root=element.getRootNode();
+        element=element.parentElement||(root instanceof ShadowRoot?root.host:null);
+    }
+    const eventElements=path.filter((item):item is Element=>item instanceof Element&&item.isConnected&&Array.from(item.getClientRects()).some(rect=>contains(rect,point)));
+    const candidates=[...new Set([...eventElements,...elements])];
+    const translated=candidates.map(readVisibleTranslationRoot).find(root=>Boolean(root));
+    const roots=[...new Set([...candidates.map(element=>element.shadowRoot).filter((root):root is ShadowRoot=>Boolean(root)),...(translated?[translated]:[])])];
+    // Registered single-mode translations are authoritative: do not let Chromium return
+    // an original light-DOM caret through the closed shadow boundary.
+    if(translated)return fromTranslatedRoot(translated,point);
     const doc=document as CaretDocument;
     try{
         const caret=doc.caretPositionFromPoint?.(point.x,point.y,{shadowRoots:roots});
@@ -78,7 +93,6 @@ function hitAt(point:Point,path:EventTarget[]):Hit|null{
             const hit=fromText(caret.offsetNode,caret.offset,point);if(hit)return hit;
         }
     }catch{/* Older browsers may not accept shadowRoots. */}
-    if(translated)return fromTranslatedRoot(translated,point);
     try{
         const range=doc.caretRangeFromPoint?.(point.x,point.y);
         const hit=range&&fromText(range.startContainer,range.startOffset,point);
@@ -175,18 +189,18 @@ export function mountImmersionHover(signal:AbortSignal):void{
     }
     async function show(hit:Hit,owner:number){
         const current=()=>enabled()&&owner===revision&&sameHit(candidate,hit)&&liveHit(hit,point,path)&&!selectionActive(path);
-        if(!current())return;
+        if(!current()){if(owner===revision)hide();return;}
         const key=[hit.token.surface,config.englishImmersionUseFreeTranslation,config.selectionTranslationService||config.service].join('|');
         const cached=cache.get(key);let definition=cached&&cached.until>Date.now()?cached.value:undefined;
         const controller=new AbortController();request=controller;
         if(!definition){
             render(hit);
             definition=await loadDefinition(hit.token.surface,controller.signal).catch(()=>({phonetic:'',meanings:[]}));
-            if(controller.signal.aborted||!current())return;
+            if(controller.signal.aborted||!current()){if(owner===revision)hide();return;}
             cache.delete(key);cache.set(key,{value:definition,until:Date.now()+(definition.meanings.length?CACHE_TTL:MISS_TTL)});
             if(cache.size>CACHE_LIMIT){const first=cache.keys().next();if(!first.done)cache.delete(first.value);}
         }
-        if(!current())return;
+        if(!current()){if(owner===revision)hide();return;}
         render(hit,definition);
         if(!definition.meanings.length||browser.extension.inIncognitoContext)return;
         const occurrence=hit.token.offset+'|'+hit.token.surface,now=Date.now();
@@ -214,10 +228,11 @@ export function mountImmersionHover(signal:AbortSignal):void{
         // Do not do layout reads on every raw pointer event.
         if(frame===undefined)frame=window.requestAnimationFrame(update);
     }
-    document.addEventListener('pointermove',move,{passive:true,signal});
+    // Capture survives site-level stopPropagation and delegated pointer handlers.
+    document.addEventListener('pointermove',move,{capture:true,passive:true,signal});
     document.addEventListener('pointerdown',hide,{capture:true,signal});
     document.addEventListener('contextmenu',hide,{capture:true,signal});
-    document.addEventListener('pointerout',event=>{if(!event.relatedTarget)hide();},{signal});
+    document.addEventListener('pointerout',event=>{if(!event.relatedTarget)hide();},{capture:true,signal});
     document.addEventListener('selectionchange',()=>{if(selectionActive(path))hide();},{signal});
     document.addEventListener('scroll',hide,{capture:true,passive:true,signal});
     window.addEventListener('resize',hide,{passive:true,signal});

@@ -8,19 +8,19 @@ export function immersionRootsFromEvent(event?: Event|null): ShadowRoot[] {
     for(const item of event?.composedPath() || []) {
         if(!(item instanceof Element))continue;
         const root=readVisibleTranslationRoot(item);
-        if(root&&item.getAttribute('lang')==='en'&&!roots.includes(root))roots.push(root);
+        if(root&&/^en(?:-|$)/iu.test(item.getAttribute('lang')||'')&&!roots.includes(root))roots.push(root);
     }
     return roots;
 }
 export function isImmersionTranslationRange(range: Range): boolean {
     const root=range.startContainer.getRootNode();
     if(root!==range.endContainer.getRootNode()||!(root instanceof ShadowRoot)||readVisibleTranslationRoot(root.host)!==root
-        ||root.host.getAttribute('lang')!=='en')return false;
+        ||!/^en(?:-|$)/iu.test(root.host.getAttribute('lang')||''))return false;
     const span=root.querySelector<HTMLElement>('.fluent-read-single-content');
     return Boolean(span&&!span.hidden&&span.contains(range.startContainer)&&span.contains(range.endContainer));
 }
 export function toggleImmersionOriginal(host: Element): boolean {
-    if(!host.matches(SLOT)||host.getAttribute('lang')!=='en')return false;
+    if(!host.matches(SLOT)||!/^en(?:-|$)/iu.test(host.getAttribute('lang')||''))return false;
     const owners=getTranslationOwnersForIndexedNode(host);
     const owner=owners.find(node=>getTranslationState(node)?.singleTextSlotHosts?.some(slot=>slot.host===host));
     const state=owner&&getTranslationState(owner);

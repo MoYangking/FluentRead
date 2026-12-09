@@ -56,6 +56,14 @@ jobs:
           path: dist/FluentRead-English-Immersion-Chrome.zip
           if-no-files-found: error
           retention-days: 30
+      - name: Install isolated Chromium regression tools
+        run: |
+          npm install --prefix "$RUNNER_TEMP/fr-browser" --no-save --no-package-lock playwright@1.56.1
+          node "$RUNNER_TEMP/fr-browser/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Verify settings persistence and real translated-word hover
+        run: |
+          export FLUENTREAD_PLAYWRIGHT_ROOT="$RUNNER_TEMP/fr-browser/node_modules"
+          node scripts/testing/run-english-immersion-browser.cjs
   typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 30
