@@ -7,7 +7,12 @@ export interface HoverDefinition {phonetic:string; meanings:HoverMeaning[]}
 export function hoverTokensAtOffset(text:string,offset:number):HoverToken[]{
     // A caret is between characters, so both adjacent candidates are possible.
     // The DOM caller must confirm that the pointer actually intersects their glyph box.
-    return immersionTokens(text).filter(token=>offset>=token.offset&&offset<=token.offset+token.length);
+    if(!Number.isInteger(offset)||offset<0||offset>text.length)return [];
+    // The dictionary accepts at most 64 characters. A bounded window keeps caret
+    // lookup independent of article length; truncated edge tokens cannot reach offset.
+    const start=Math.max(0,offset-66),end=Math.min(text.length,offset+66);
+    return immersionTokens(text.slice(start,end)).map(token=>({...token,offset:token.offset+start}))
+        .filter(token=>offset>=token.offset&&offset<=token.offset+token.length);
 }
 export function chineseHoverDefinition(card:WordCardData|null|undefined):HoverDefinition {
     const meanings:HoverMeaning[]=[];

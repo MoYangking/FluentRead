@@ -28,6 +28,7 @@ import {cancelAllTranslations} from '@/src/services/translation/client';
 import {resetPageTranslationContextCache} from '@/src/services/translation/context';
 import {getCenterPoint} from '@/src/shared/geometry/touch';
 import {mountHoverTranslationContentFeature} from '@/src/features/hover-translation/public';
+import {mountImmersionHover} from '@/src/features/english-immersion/hover';
 import {createContentHotkeyRuntime} from './hotkeyRuntime';
 import {mountConfiguredQuickTranslation} from './quickTranslationRuntime';
 import {installPageStyles} from './pageStyles';
@@ -203,6 +204,7 @@ export async function startSyncedSubframeApp(options: SyncedSubframeAppOptions):
             return;
         }
         activation = new AbortController();
+        mountImmersionHover(activation.signal);
         removeStyles = installPageStyles(ctx);
         syncBilingualSentenceHighlight(
             document,

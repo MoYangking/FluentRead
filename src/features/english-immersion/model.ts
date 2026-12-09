@@ -68,11 +68,11 @@ export function immersionLemma(input: string): string | null {
 }
 export function immersionTokens(text: string): Array<{surface: string; offset: number; length: number}> {
     const tokens: Array<{surface: string; offset: number; length: number}> = [];
-    for (const match of text.matchAll(/[A-Za-z]+(?:[-'’][A-Za-z]+)*/gu)) {
+    for (const match of text.matchAll(/[A-Za-z]+(?:[-‐‑'‘’ʼ][A-Za-z]+)*/gu)) {
         const start = match.index ?? 0;
         const end = start + match[0].length;
-        // 不从 URL/数字/其他书写体系的连续字符中抽取半个单词。
-        if (/\p{L}|\p{N}|_/u.test(text[start - 1] || '') || /\p{L}|\p{N}|_/u.test(text[end] || '')) continue;
+        // 中英紧邻时汉字本身就是词边界；仍禁止从数字、标识符或带重音的拉丁单词截取半词。
+        if (/[\p{Script=Latin}\p{M}\p{N}_]/u.test(text[start - 1] || '') || /[\p{Script=Latin}\p{M}\p{N}_]/u.test(text[end] || '')) continue;
         const surface = normalizeEnglishWord(match[0]);
         if (surface && immersionLemma(surface)) tokens.push({surface, offset: start, length: match[0].length});
     }

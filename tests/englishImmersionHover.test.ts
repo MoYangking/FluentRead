@@ -7,6 +7,11 @@ describe('English immersion hover helpers',()=>{
         expect(hoverTokensAtOffset('read   books',5)).toEqual([]);
         expect(hoverTokensAtOffset('abc123',1)).toEqual([]);
         expect(hoverTokensAtOffset("don't stop",3).map(t=>t.surface)).toEqual(["don't"]);
+        expect(hoverTokensAtOffset('中文Development进展',6).map(t=>t.surface)).toEqual(['development']);
+        expect(hoverTokensAtOffset('well‑being',6).map(t=>t.surface)).toEqual(['well-being']);
+        const prefix='Earlier text '.repeat(3000);
+        expect(hoverTokensAtOffset(prefix+'Knowledge',prefix.length+4)).toEqual([{surface:'knowledge',offset:prefix.length,length:9}]);
+        expect(hoverTokensAtOffset('café',1)).toEqual([]);
     });
     it('prefers real Chinese definitions and deduplicates meanings',()=>{
         const card:WordCardData={word:'run',normalizedWord:'run',phonetics:[{text:'/rʌn/'}],sources:[],
