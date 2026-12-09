@@ -8,6 +8,7 @@ export interface ImmersionWord {
     word: string;
     seen: number;
     lookups: number;
+    hoverLookups?: number;
     pages: number;
     lastSeen: number;
     lastLookup: number;
@@ -19,7 +20,7 @@ export interface ImmersionWordView extends ImmersionWord {
     status?: string;
 }
 export interface ImmersionOccurrence { key: string; surface: string }
-export interface ImmersionDay {day: string; seen: number; lookups: number; unique: number}
+export interface ImmersionDay {day: string; seen: number; lookups: number; hoverLookups: number; unique: number}
 export interface ImmersionSummary {
     words: ImmersionWordView[];
     total: number;
@@ -27,6 +28,7 @@ export interface ImmersionSummary {
     queried: number;
     encounters: number;
     lookups: number;
+    hoverLookups: number;
     saved: number;
     mastered: number;
     days: ImmersionDay[];
@@ -90,7 +92,7 @@ export function normalizeImmersionLevel(value: unknown): ImmersionLevel | undefi
     return IMMERSION_LEVELS.find(item => item === level);
 }
 export function emptyImmersionWord(word: string): ImmersionWord {
-    return {word, seen: 0, lookups: 0, pages: 0, lastSeen: 0, lastLookup: 0, forms: []};
+    return {word, seen: 0, lookups: 0, hoverLookups:0, pages: 0, lastSeen: 0, lastLookup: 0, forms: []};
 }
 export function appendImmersionForm(forms: string[], surface: string): string[] {
     return [...new Set([...forms, surface])].slice(-16);

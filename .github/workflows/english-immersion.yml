@@ -28,7 +28,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec wxt prepare
-      - run: pnpm exec vitest run tests/englishImmersion.test.ts tests/englishImmersionRepository.test.ts
+      - run: pnpm exec vitest run tests/englishImmersion.test.ts tests/englishImmersionRepository.test.ts tests/englishImmersionHover.test.ts
       - run: pnpm zip
       - name: Validate Chrome archive and copy to artifact directory
         run: |

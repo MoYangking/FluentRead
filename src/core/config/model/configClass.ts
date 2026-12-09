@@ -177,6 +177,8 @@ export class Config {
     autoTranslate: boolean; // 是否即时翻译
     englishImmersionEnabled: boolean;
     englishImmersionRatio: number;
+    englishImmersionHoverEnabled: boolean;
+    englishImmersionHoverDelay: number;
     englishImmersionAutoSave: boolean;
     englishImmersionUseFreeTranslation: boolean;
     alwaysTranslateDomains: string[]; // 始终自动翻译的可注册域名（eTLD+1）
@@ -430,6 +432,8 @@ export class Config {
         this.autoTranslate = false;
         this.englishImmersionEnabled = false;
         this.englishImmersionRatio = 100;
+        this.englishImmersionHoverEnabled = true;
+        this.englishImmersionHoverDelay = 300;
         this.englishImmersionAutoSave = true;
         this.englishImmersionUseFreeTranslation = true;
         this.alwaysTranslateDomains = [];

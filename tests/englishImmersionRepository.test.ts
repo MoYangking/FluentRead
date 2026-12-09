@@ -12,10 +12,13 @@ describe('English immersion persistent counts',()=>{
     await repo.record('page-one',[a,b]);
     await repo.record('page-two',[a]);
     await repo.lookup('runs');
+    await repo.lookup('running',Date.now(),'hover');
     const word=await repo.readWord('run');
-    expect(word).toMatchObject({word:'run',seen:3,lookups:1,pages:2,today:3});
+    expect(word).toMatchObject({word:'run',seen:3,lookups:1,hoverLookups:1,pages:2,today:3});
     expect(word?.forms).toEqual(expect.arrayContaining(['running','ran','runs']));
     expect((await repo.summary([])).encounters).toBe(3);
+    expect((await repo.summary([])).hoverLookups).toBe(1);
+    expect((await repo.summary([])).days.at(-1)?.hoverLookups).toBe(1);
   });
   it('keeps independent dates, imports only valid levels and reads real vocabulary status',async()=>{
     const a={key:'0000000000000003',surface:'books'};

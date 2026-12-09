@@ -2,35 +2,37 @@
 <template>
   <section class="fr-immersion-panel">
     <h2>英语沉浸学习</h2>
-    <p>开启后自动把中文网页的正文、菜单和按钮翻译成英文。单击非链接译文段落可切换原文；选中单词后使用原生右键「查看释义 / 翻译选中文本」。</p>
+    <p>开启后自动把中文网页的正文、菜单和按钮翻译成英文。单击非链接译文段落可切换原文；鼠标悬停在英文单词上即可查看中文释义，右键仍可打开完整词卡。</p>
     <fieldset :disabled="busy">
       <legend>沉浸设置</legend>
       <label><input type="checkbox" :checked="settings.enabled" @change="setEnabled(($event.target as HTMLInputElement).checked)"> 自动英语沉浸模式</label>
+      <label><input type="checkbox" :checked="settings.hover" @change="save({englishImmersionHoverEnabled:($event.target as HTMLInputElement).checked})"> 鼠标悬停显示单词释义</label>
+      <label>悬停延迟：{{settings.hoverDelay}} 毫秒 <input type="range" min="150" max="1200" step="50" :value="settings.hoverDelay" @change="save({englishImmersionHoverDelay:Number(($event.target as HTMLInputElement).value)})"></label>
       <label>英文化比例：{{ settings.ratio }}% <input type="range" min="0" max="100" step="5" :value="settings.ratio" @change="setRatio(Number(($event.target as HTMLInputElement).value))"></label>
       <label><input type="checkbox" :checked="settings.free" @change="save({englishImmersionUseFreeTranslation:($event.target as HTMLInputElement).checked})"> 使用 FluentRead 免费翻译组合（关闭则使用已有服务）</label>
       <label><input type="checkbox" :checked="settings.autoSave" @change="save({englishImmersionAutoSave:($event.target as HTMLInputElement).checked})"> 主动右键查询并获得释义后，将新单词自动收藏</label>
     </fieldset>
-    <p class="fr-immersion-note">遇见 = 词进入前台可视区域；同一天同一页面相同文字位置只计一次。查询 = 每次主动右键查词。词形合并采用保守规则；掌握状态来自原有生词本复习。统计不保存网页地址原文、标题或整页内容，不在无痕窗口记录。</p>
+    <p class="fr-immersion-note">遇见 = 词进入前台可视区域；同一天同一页面相同文字位置只计一次。右键查询与成功显示中文释义的悬停查询分别统计；同一位置短时间重复悬停不重复计数。词形合并采用保守规则；掌握状态来自原有生词本复习。统计不保存网页地址原文、标题或整页内容，不在无痕窗口记录。</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <div v-if="summary" class="fr-immersion-totals">
       <div><strong>{{summary.encountered}}</strong>接触词汇</div><div><strong>{{summary.encounters}}</strong>累计遇见</div>
-      <div><strong>{{summary.lookups}}</strong>主动查询</div><div><strong>{{summary.saved}}</strong>生词本词汇</div>
+      <div><strong>{{summary.lookups}}</strong>右键查询</div><div><strong>{{summary.hoverLookups}}</strong>悬停查词</div><div><strong>{{summary.saved}}</strong>生词本词汇</div>
       <div><strong>{{summary.mastered}}</strong>已掌握</div>
     </div>
     <h3>最近七天</h3>
-    <table v-if="summary"><thead><tr><th>日期</th><th>遇见</th><th>不同单词</th><th>查询</th></tr></thead>
-      <tbody><tr v-for="day in summary.days" :key="day.day"><td>{{day.day}}</td><td>{{day.seen}}</td><td>{{day.unique}}</td><td>{{day.lookups}}</td></tr></tbody></table>
+    <table v-if="summary"><thead><tr><th>日期</th><th>遇见</th><th>不同单词</th><th>右键</th><th>悬停</th></tr></thead>
+      <tbody><tr v-for="day in summary.days" :key="day.day"><td>{{day.day}}</td><td>{{day.seen}}</td><td>{{day.unique}}</td><td>{{day.lookups}}</td><td>{{day.hoverLookups}}</td></tr></tbody></table>
     <h3>词汇记录</h3>
     <div class="fr-immersion-actions">
       <input v-model="search" placeholder="搜索单词或词形" aria-label="搜索单词" @input="scheduleRefresh">
-      <select v-model="sort" aria-label="排序" @change="reloadFirst"><option value="seen">按遇见次数</option><option value="lookups">按查询次数</option><option value="word">按字母</option></select>
+      <select v-model="sort" aria-label="排序" @change="reloadFirst"><option value="seen">按遇见次数</option><option value="lookups">按右键次数</option><option value="hover">按悬停次数</option><option value="word">按字母</option></select>
       <select v-model="level" aria-label="词汇等级" @change="reloadFirst"><option value="">全部等级</option><option v-for="item in IMMERSION_LEVELS" :key="item">{{item}}</option></select>
       <button type="button" @click="refresh">刷新</button>
     </div>
-    <table v-if="summary"><thead><tr><th>词汇</th><th>遇见</th><th>今日</th><th>查询</th><th>网页</th><th>等级</th><th>状态</th></tr></thead>
+    <table v-if="summary"><thead><tr><th>词汇</th><th>遇见</th><th>今日</th><th>右键</th><th>悬停</th><th>网页</th><th>等级</th><th>状态</th></tr></thead>
       <tbody><tr v-for="row in summary.words" :key="row.word"><td><strong>{{row.word}}</strong><small>{{row.forms.join(', ')}}</small></td>
-        <td>{{row.seen}}</td><td>{{row.today}}</td><td>{{row.lookups}}</td><td>{{row.pages}}</td><td>{{row.levels.join(', ')||'—'}}</td><td>{{statusLabel(row.status)}}</td></tr>
-      <tr v-if="!summary.words.length"><td colspan="7">还没有匹配的记录</td></tr></tbody></table>
+        <td>{{row.seen}}</td><td>{{row.today}}</td><td>{{row.lookups}}</td><td>{{row.hoverLookups||0}}</td><td>{{row.pages}}</td><td>{{row.levels.join(', ')||'—'}}</td><td>{{statusLabel(row.status)}}</td></tr>
+      <tr v-if="!summary.words.length"><td colspan="8">还没有匹配的记录</td></tr></tbody></table>
     <div v-if="summary" class="fr-immersion-actions">
       <button type="button" :disabled="offset===0" @click="offset=Math.max(0,offset-100);refresh()">上一页</button>
       <span>{{summary.total ? offset+1 : 0}}–{{Math.min(offset+100,summary.total)}} / {{summary.total}}</span>
@@ -52,7 +54,7 @@ import {config,configReady,subscribeConfig,requestConfigPatch} from '@/src/servi
 import type {Config} from '@/src/core/config/model';
 import {IMMERSION_MESSAGE,IMMERSION_LEVELS,type ImmersionReply,type ImmersionSummary} from './model';
 const props=defineProps<{isVisible?:()=>boolean}>();
-const readSettings=()=>({enabled:config.englishImmersionEnabled,ratio:config.englishImmersionRatio,free:config.englishImmersionUseFreeTranslation,autoSave:config.englishImmersionAutoSave});
+const readSettings=()=>({enabled:config.englishImmersionEnabled,ratio:config.englishImmersionRatio,hover:config.englishImmersionHoverEnabled,hoverDelay:config.englishImmersionHoverDelay,free:config.englishImmersionUseFreeTranslation,autoSave:config.englishImmersionAutoSave});
 const settings=ref(readSettings()),busy=ref(false),error=ref(''),summary=ref<ImmersionSummary|null>(null);
 const search=ref(''),sort=ref('seen'),level=ref(''),offset=ref(0);
 let active=true,revision=0,timer:number|undefined,poll:number|undefined;

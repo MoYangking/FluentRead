@@ -55,7 +55,7 @@
         </div>
         <div v-else class="fr-translation-container">
           <div v-if="immersionStats && isWordSelection" class="fr-immersion-word-stats" style="padding:8px 0;font-size:12px;line-height:1.6" aria-live="polite">
-            {{immersionStats.word}} · 累计遇见 {{immersionStats.seen}} 次 · 今日 {{immersionStats.today}} 次 · 主动查询 {{immersionStats.lookups}} 次 · {{immersionStats.pages}} 个网页<span v-if="immersionStats.levels.length"> · {{immersionStats.levels.join(', ')}}</span>
+            {{immersionStats.word}} · 累计遇见 {{immersionStats.seen}} 次 · 今日 {{immersionStats.today}} 次 · 右键 {{immersionStats.lookups}} 次 · 悬停 {{immersionStats.hoverLookups||0}} 次 · {{immersionStats.pages}} 个网页<span v-if="immersionStats.levels.length"> · {{immersionStats.levels.join(', ')}}</span>
           </div>
           <section v-if="isWordSelection && (wordCard || isWordCardLoading)" class="fr-word-learning-card" aria-label="单词学习卡">
             <div v-if="isWordCardLoading && !wordCard" class="fr-word-card-loading" role="status"><span :class="['fr-loading-spinner', { 'fr-static': !config.animations }]" aria-hidden="true" /><span>{{ hasDistinctTranslationResult ? '译文已显示，正在补充词典…' : '正在查询词典，译文会先显示…' }}</span></div>

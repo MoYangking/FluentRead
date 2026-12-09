@@ -4,6 +4,7 @@ import {config,subscribeConfig} from '@/src/services/config/store';
 import {immersionHash} from '@/src/core/config/englishImmersion';
 import {readVisibleTranslationRoot} from '@/src/features/full-page-translation/content/public';
 import {toggleImmersionOriginal} from '@/src/features/full-page-translation/content/public';
+import {mountImmersionHover} from './hover';
 import {IMMERSION_MESSAGE,IMMERSION_BATCH_MAX,immersionTokens,immersionDay,type ImmersionOccurrence} from './model';
 const EXCLUDED='script,style,noscript,template,textarea,input,select,option,pre,code,kbd,svg,math,[hidden],[inert],[aria-hidden="true"],[contenteditable]:not([contenteditable="false"]),[data-fluent-read-ui],[id^="fluent-read-"]';
 const INTERACTIVE='a,button,input,select,textarea,label,[role="button"],[role="link"],[contenteditable]:not([contenteditable="false"])';
@@ -52,6 +53,7 @@ function* readingNodes(root:Node):Generator<Text|undefined> {
 }
 export function mountEnglishImmersion(signal:AbortSignal):void {
     if(import.meta.env.BROWSER==='userscript'||!/^https?:$/u.test(location.protocol)||signal.aborted)return;
+    mountImmersionHover(signal);
     let active=false,observer:MutationObserver|undefined,timer:number|undefined,clickTimer:number|undefined;
     let scan:Generator<Text|undefined>|undefined,dirty=false,flushing=false,epoch=0,day=immersionDay();
     const seen=new Set<string>(),pending=new Map<string,ImmersionOccurrence>();

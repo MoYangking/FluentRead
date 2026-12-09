@@ -69,6 +69,9 @@ export function normalizeConfig(value: unknown): Config {
     normalizeInputAndShortcutsConfig(normalized, source);
     normalized.englishImmersionEnabled = source.englishImmersionEnabled === true;
     normalized.englishImmersionRatio = normalizeImmersionRatio(source.englishImmersionRatio);
+    normalized.englishImmersionHoverEnabled = source.englishImmersionHoverEnabled !== false;
+    normalized.englishImmersionHoverDelay = typeof source.englishImmersionHoverDelay === 'number' && Number.isFinite(source.englishImmersionHoverDelay)
+        ? Math.min(1200, Math.max(150, Math.round(source.englishImmersionHoverDelay))) : 300;
     normalized.englishImmersionAutoSave = source.englishImmersionAutoSave !== false;
     normalized.englishImmersionUseFreeTranslation = source.englishImmersionUseFreeTranslation !== false;
     return normalized;

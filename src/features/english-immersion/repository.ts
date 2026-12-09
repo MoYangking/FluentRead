@@ -5,7 +5,7 @@ import {
     recentImmersionDays, IMMERSION_BATCH_MAX,
     type ImmersionWord, type ImmersionWordView, type ImmersionOccurrence, type ImmersionLevel, type ImmersionSummary,
 } from './model';
-interface Daily {id: string; day: string; word: string; seen: number; lookups: number}
+interface Daily {id: string; day: string; word: string; seen: number; lookups: number; hoverLookups?:number}
 interface Seen {id: string; day: string}
 interface Page {id: string}
 interface Level {word: string; levels: ImmersionLevel[]}
@@ -70,7 +70,7 @@ export class ImmersionRepository {
                     pages: row.pages + (pages[i] ? 0 : 1), forms: forms.reduce(appendImmersionForm,row.forms)};
             }));
             await this.db.daily.bulkPut(words.map((word,i) => ({id:dailyIds[i],day,word,
-                seen:(daily[i]?.seen || 0) + grouped.get(word)!.length, lookups:daily[i]?.lookups || 0})));
+                seen:(daily[i]?.seen || 0) + grouped.get(word)!.length, lookups:daily[i]?.lookups || 0,hoverLookups:daily[i]?.hoverLookups||0})));
             await this.db.seen.bulkPut(fresh.map(id => ({id,day})));
             await this.db.pages.bulkPut(pageIds.filter((_,i)=>!pages[i]).map(id=>({id})));
         });
@@ -79,15 +79,15 @@ export class ImmersionRepository {
             await this.db.seen.where('day').below(recentImmersionDays(3,new Date(now))[0]).delete();
         }
     }
-    async lookup(surface: string, now = Date.now()): Promise<ImmersionWordView> {
+    async lookup(surface: string, now = Date.now(), kind:'manual'|'hover'='manual'): Promise<ImmersionWordView> {
         const word = immersionLemma(surface);
         if (!word) throw new Error('无效英文单词');
         const day = immersionDay(new Date(now)), id = day + '|' + word;
         return this.db.transaction('rw',[this.db.words,this.db.daily,this.db.levels],async () => {
             const previous = await this.db.words.get(word) || emptyImmersionWord(word);
-            const row = {...previous, lookups:previous.lookups+1,lastLookup:now,forms:appendImmersionForm(previous.forms,surface.toLowerCase())};
+            const row = {...previous, lookups:previous.lookups+(kind==='manual'?1:0),hoverLookups:(previous.hoverLookups||0)+(kind==='hover'?1:0),lastLookup:now,forms:appendImmersionForm(previous.forms,surface.toLowerCase())};
             const daily = await this.db.daily.get(id) || {id,day,word,seen:0,lookups:0};
-            await this.db.words.put(row); await this.db.daily.put({...daily,lookups:daily.lookups+1});
+            await this.db.words.put(row); await this.db.daily.put({...daily,lookups:daily.lookups+(kind==='manual'?1:0),hoverLookups:(daily.hoverLookups||0)+(kind==='hover'?1:0)});
             return {...row,today:daily.seen,levels:(await this.db.levels.get(word))?.levels || []};
         });
     }
@@ -126,15 +126,15 @@ export class ImmersionRepository {
         const filtered = words.filter(row => (!search || row.word.includes(search) || row.forms.some(form=>form.includes(search)))
             && (!level || levelMap.get(row.word)?.includes(level)));
         filtered.sort((a,b)=>options.sort==='word'?a.word.localeCompare(b.word):
-            options.sort==='lookups'?b.lookups-a.lookups||a.word.localeCompare(b.word):b.seen-a.seen||a.word.localeCompare(b.word));
+            options.sort==='hover'?(b.hoverLookups||0)-(a.hoverLookups||0)||a.word.localeCompare(b.word):options.sort==='lookups'?b.lookups-a.lookups||a.word.localeCompare(b.word):b.seen-a.seen||a.word.localeCompare(b.word));
         const offset = Math.max(0,Math.floor(options.offset || 0)), limit=Math.min(200,Math.max(1,Math.floor(options.limit || 100)));
         return {
             words:filtered.slice(offset,offset+limit).map(row=>({...row,today:today.get(row.word)||0,levels:levelMap.get(row.word)||[],status:savedMap.get(row.word)})),
             total:filtered.length, encountered:words.filter(row=>row.seen>0).length, queried:words.filter(row=>row.lookups>0).length,
-            encounters:words.reduce((n,row)=>n+row.seen,0),lookups:words.reduce((n,row)=>n+row.lookups,0),
+            encounters:words.reduce((n,row)=>n+row.seen,0),lookups:words.reduce((n,row)=>n+row.lookups,0),hoverLookups:words.reduce((n,row)=>n+(row.hoverLookups||0),0),
             saved:savedMap.size,mastered:[...savedMap.values()].filter(status=>status==='mastered').length,
             days:dates.map(date=>{const rows=daily.filter(row=>row.day===date);return {day:date,seen:rows.reduce((n,row)=>n+row.seen,0),
-                lookups:rows.reduce((n,row)=>n+row.lookups,0),unique:rows.filter(row=>row.seen>0).length};}),
+                lookups:rows.reduce((n,row)=>n+row.lookups,0),hoverLookups:rows.reduce((n,row)=>n+(row.hoverLookups||0),0),unique:rows.filter(row=>row.seen>0).length};}),
         };
     }
     async exportData() {

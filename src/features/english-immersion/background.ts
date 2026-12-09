@@ -51,6 +51,7 @@ export function createEnglishImmersionHandler<T extends SenderContext>(dependenc
             }
             if(typeof message.word!=='string'||message.word.length>64) throw new Error('无效英文单词');
             if(message.action==='lookup') return {success:true,data:await db().lookup(message.word)};
+            if(message.action==='hoverLookup'&&config.englishImmersionHoverEnabled) return {success:true,data:await db().lookup(message.word,Date.now(),'hover')};
             if(message.action==='word') return {success:true,data:await db().readWord(message.word)};
             throw new Error('不支持的学习操作');
         },
