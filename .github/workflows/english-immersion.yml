@@ -1,20 +1,26 @@
 name: English immersion extension
 on:
   push:
-    branches:
-      - feature/english-immersion
+    branches: [feature/english-immersion]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: immersion-${{ github.ref }}
   cancel-in-progress: true
+env:
+  FLUENTREAD_TEST_MAX_WORKERS: 1
+  FLUENTREAD_TEST_CONCURRENCY: 1
+  FLUENTREAD_DISABLE_BROWSER_RUNNER: 1
+  NODE_OPTIONS: --max-old-space-size=6144
 jobs:
-  build:
+  package:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
@@ -23,10 +29,45 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec wxt prepare
       - run: pnpm exec vitest run tests/englishImmersion.test.ts tests/englishImmersionRepository.test.ts
-      - run: pnpm compile
       - run: pnpm zip
+      - name: Validate Chrome archive and copy to artifact directory
+        run: |
+          mkdir -p dist
+          python3 - <<'PY'
+          import json, pathlib, shutil, zipfile
+          paths = list(pathlib.Path('.output').glob('*.zip'))
+          found = []
+          for path in paths:
+              with zipfile.ZipFile(path) as archive:
+                  if 'manifest.json' not in archive.namelist():
+                      continue
+                  manifest = json.loads(archive.read('manifest.json'))
+                  if manifest.get('manifest_version') == 3 and 'background' in manifest and 'service_worker' in manifest['background']:
+                      assert archive.testzip() is None
+                      assert manifest['background']['service_worker'] in archive.namelist()
+                      print(manifest.get('name'), manifest.get('version'), path, path.stat().st_size)
+                      found.append(path)
+          assert len(found) == 1, found
+          shutil.copyfile(found[0], 'dist/FluentRead-English-Immersion-Chrome.zip')
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: fluentread-english-immersion-chrome
-          path: .output/*.zip
+          path: dist/FluentRead-English-Immersion-Chrome.zip
           if-no-files-found: error
+          retention-days: 30
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec wxt prepare
+      - run: node scripts/testing/run-ci-typecheck.mjs
