@@ -2976,7 +2976,8 @@ function translateSelectionFromContextMenu(selectionText?: string): boolean {
   if(showTooltip.value && config.englishImmersionEnabled && !isPrivateContext && normalizeEnglishWord(next.text)) {
     const word=next.text,owner=++immersionLookupOwner;
     immersionAutoSaveRequest={owner,word};
-    void browser.runtime.sendMessage({type:IMMERSION_MESSAGE,action:'lookup',word}).then((response:{success?:boolean;data?:ImmersionWordView})=>{
+    void browser.runtime.sendMessage({type:IMMERSION_MESSAGE,action:'lookup',word}).then((value:unknown)=>{
+      const response=value as {success?:boolean;data?:ImmersionWordView}|undefined;
       if(owner===immersionLookupOwner&&showTooltip.value&&selectedText.value===word&&response?.success&&response.data)immersionStats.value=response.data;
     }).catch(error=>console.warn('[FluentRead] 英语查词统计未保存',error));
     void maybeAutoSaveImmersionWord();

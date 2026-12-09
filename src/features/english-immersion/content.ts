@@ -58,7 +58,7 @@ export function mountEnglishImmersion(signal:AbortSignal):void {
     const privateContext=browser.extension.inIncognitoContext===true;
     let currentPage=location.href.split('#')[0];
     const isActive=()=>active&&!signal.aborted&&config.englishImmersionEnabled&&config.on!==false;
-    const clearScan=()=>{if(timer!==undefined)window.clearTimeout(timer);timer=undefined;scan?.return();scan=undefined;dirty=false;};
+    const clearScan=()=>{if(timer!==undefined)window.clearTimeout(timer);timer=undefined;scan?.return(undefined);scan=undefined;dirty=false;};
     const reset=()=>{epoch++;clearScan();seen.clear();pending.clear();day=immersionDay();};
     function schedule(delay=350) {
         if(privateContext||!isActive()||document.visibilityState==='hidden')return;
