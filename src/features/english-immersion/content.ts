@@ -1,7 +1,7 @@
 /** 统计仅进入前台视口的英文词；复用已登记的闭合译文根，绝不读取隐藏原文或输入框值。 */
 import browser from 'webextension-polyfill';
 import {config,subscribeConfig} from '@/src/services/config/store';
-import {immersionHash} from '@/src/core/config/englishImmersion';
+import {PageWordOrdinals,occurrenceId,immersionPageIdentity} from './pageOccurrences';
 import {readVisibleTranslationRoot} from '@/src/features/full-page-translation/content/public';
 import {toggleImmersionOriginal} from '@/src/features/full-page-translation/content/public';
 import {mountImmersionHover} from './hover';
@@ -11,44 +11,41 @@ const INTERACTIVE='a,button,input,select,textarea,label,[role="button"],[role="l
 function visible(rect:DOMRect|DOMRectReadOnly):boolean {
     return rect.width>0&&rect.height>0&&rect.right>0&&rect.bottom>0&&rect.left<window.innerWidth&&rect.top<window.innerHeight;
 }
-function nodePath(node:Node):string {
-    const parts:string[]=[];
-    for(let current:Node|null=node;current&&parts.length<80;) {
-        if(current instanceof ShadowRoot){parts.push('shadow');current=current.host;continue;}
-        const parent:Node|null=current.parentNode;
-        if(!parent)break;
-        let index=0;
-        for(let sibling=current.previousSibling;sibling;sibling=sibling.previousSibling)index++;
-        parts.push(String(index));current=parent;
-    }
-    return parts.reverse().join('.');
-}
-function occurrenceKey(path:string,text:string,offset:number,surface:string):string {
-    const value=path+'|'+text+'|'+offset+'|'+surface;
-    return immersionHash(value)+immersionHash(value,0x9e3779b9);
-}
 /** 深度优先游标，不复制大 DOM。闭合译文槽只走真实可见的译文 shadow，不走 light DOM。 */
+
 function* readingNodes(root:Node):Generator<Text|undefined> {
-    const stack:Array<Node|null>=[root];
-    while(stack.length) {
-        const node=stack[stack.length-1];
-        if(!node){stack.pop();continue;}
-        stack[stack.length-1]=stack.length===1?null:node.nextSibling;
+    // A translated slot always reserves its English ordinals even when temporarily
+    // showing the original. Geometry, not the traversal, decides which words are seen.
+    const stack:Iterator<Node>[]=[[root][Symbol.iterator]()];
+    const visited=new WeakSet<Node>();
+    while(stack.length){
+        const next=stack[stack.length-1].next();
+        if(next.done){stack.pop();continue;}
+        const node=next.value;
         yield undefined;
+        if(visited.has(node))continue;visited.add(node);
         if(node.nodeType===Node.TEXT_NODE){yield node as Text;continue;}
-        if(!(node instanceof Element))continue;
-        if(node.matches(EXCLUDED))continue;
+        if(!(node instanceof Element)||!node.isConnected)continue;
+        const translatedRoot=node.getRootNode();
+        const reserved=node.classList.contains('fluent-read-single-content')&&translatedRoot instanceof ShadowRoot&&readVisibleTranslationRoot(translatedRoot.host)===translatedRoot;
+        if(!reserved&&node.matches(EXCLUDED))continue;
         const style=getComputedStyle(node);
-        if(style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'||style.opacity==='0')continue;
+        if(!reserved&&(style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'||style.opacity==='0'))continue;
         const translationRoot=readVisibleTranslationRoot(node);
-        if(translationRoot){stack.push(translationRoot.firstChild);continue;}
-        if(node.hasAttribute('data-fr-translation-owned')) {
-            const ownerRoot=node.getRootNode();
-            if(!(ownerRoot instanceof ShadowRoot)||readVisibleTranslationRoot(ownerRoot.host)!==ownerRoot||!node.classList.contains('fluent-read-single-content'))continue;
+        if(translationRoot){
+            const content=translationRoot.querySelector('.fluent-read-single-content');
+            if(content)stack.push([content][Symbol.iterator]());
+            continue;
         }
-        const shadow=node.shadowRoot;
-        if(shadow){stack.push(shadow.firstChild);continue;}
-        if(node.firstChild)stack.push(node.firstChild);
+        if(!reserved&&node.hasAttribute('data-fr-translation-owned')){
+            if(!node.classList.contains('fluent-read-bilingual-content'))continue;
+        }
+        if(node instanceof HTMLSlotElement){
+            const assigned=node.assignedNodes({flatten:true});
+            if(assigned.length){stack.push(assigned[Symbol.iterator]());continue;}
+        }
+        const children=node.shadowRoot?.childNodes||node.childNodes;
+        if(children.length)stack.push(children[Symbol.iterator]());
     }
 }
 export function mountEnglishImmersion(signal:AbortSignal):void {
@@ -56,15 +53,17 @@ export function mountEnglishImmersion(signal:AbortSignal):void {
     mountImmersionHover(signal);
     let active=false,observer:MutationObserver|undefined,timer:number|undefined,clickTimer:number|undefined;
     let scan:Generator<Text|undefined>|undefined,dirty=false,flushing=false,epoch=0,day=immersionDay();
+    let scanOrdinals=new PageWordOrdinals(),scanEntries=new Map<string,ImmersionOccurrence>();
+    let treeRevision=0,scanRevision=0;
     const seen=new Set<string>(),pending=new Map<string,ImmersionOccurrence>();
     const privateContext=browser.extension.inIncognitoContext===true;
-    let currentPage=location.href.split('#')[0];
+    let currentPage=immersionPageIdentity(location.href);
     const isActive=()=>active&&!signal.aborted&&config.englishImmersionEnabled&&config.on!==false;
-    const clearScan=()=>{if(timer!==undefined)window.clearTimeout(timer);timer=undefined;scan?.return(undefined);scan=undefined;dirty=false;};
+    const clearScan=()=>{if(timer!==undefined)window.clearTimeout(timer);timer=undefined;scan?.return(undefined);scan=undefined;scanEntries.clear();dirty=false;};
     const reset=()=>{epoch++;clearScan();seen.clear();pending.clear();day=immersionDay();};
     function schedule(delay=350) {
         if(privateContext||!isActive()||document.visibilityState==='hidden')return;
-        const page=location.href.split('#')[0];
+        const page=immersionPageIdentity(location.href);
         if(page!==currentPage){currentPage=page;reset();}
         dirty=true;
         if(timer===undefined&&!scan)timer=window.setTimeout(run,delay);
@@ -75,46 +74,59 @@ export function mountEnglishImmersion(signal:AbortSignal):void {
         const generation=epoch;
         try {
             while(isActive()&&generation===epoch&&pending.size) {
-                const entries=[...pending.values()].slice(0,IMMERSION_BATCH_MAX);
-                const response=await browser.runtime.sendMessage({type:IMMERSION_MESSAGE,action:'observe',entries}) as {success?:boolean};
+                const batch=[...pending.entries()].slice(0,IMMERSION_BATCH_MAX),entries=batch.map(([,entry])=>entry);
+                const response=await browser.runtime.sendMessage({type:IMMERSION_MESSAGE,action:'observe',pageIdentity:currentPage,entries}) as {success?:boolean};
                 if(!response?.success)throw new Error('Immersion statistics rejected');
                 if(generation!==epoch)return;
-                for(const entry of entries){pending.delete(entry.key);seen.add(entry.key);}
+                for(const [key,entry] of batch){if(pending.get(key)===entry)pending.delete(key);seen.add(key);}
             }
         } catch(error) {
             if(isActive()&&generation===epoch){console.warn('[FluentRead] 英语遇见统计暂未保存',error);schedule(2500);}
-        } finally {flushing=false;}
+        } finally {flushing=false;if(generation!==epoch&&pending.size)void flush();}
     }
-    function examine(node:Text) {
-        if(!node.isConnected||!node.data||node.data.length>20_000||!/[A-Za-z]/u.test(node.data))return;
-        const range=document.createRange();
-        range.selectNodeContents(node);
-        if(!Array.from(range.getClientRects()).some(visible))return;
-        const tokens=immersionTokens(node.data);
-        if(!tokens.length)return;
-        const path=nodePath(node);
-        for(const token of tokens) {
-            const key=occurrenceKey(path,node.data,token.offset,token.surface);
-            if(seen.has(key)||pending.has(key))continue;
+
+    function examine(node:Text){
+        if(!node.isConnected||!node.data||node.data.length>200_000||!/[A-Za-z]/u.test(node.data))return;
+        const tokens=immersionTokens(node.data);if(!tokens.length)return;
+        const range=document.createRange();range.selectNodeContents(node);
+        const inView=Array.from(range.getClientRects()).some(visible);
+        for(const token of tokens){
+            const occurrence=scanOrdinals.next(token.surface);if(!occurrence)continue;
+            if(!inView)continue;
+            const {word,entry}=occurrence,key=occurrenceId(word,entry.ordinal);
+            if(seen.has(key)||pending.has(key)||scanEntries.has(key))continue;
             range.setStart(node,token.offset);range.setEnd(node,token.offset+token.length);
-            if(Array.from(range.getClientRects()).some(visible))pending.set(key,{key,surface:token.surface});
-            if(pending.size>=5_000)break;
+            if(Array.from(range.getClientRects()).some(visible))scanEntries.set(key,entry);
         }
     }
-    function run() {
+    function run(){
         timer=undefined;
         if(!isActive()||document.visibilityState==='hidden'){clearScan();return;}
+        const page=immersionPageIdentity(location.href);
+        if(page!==currentPage){currentPage=page;reset();}
         if(day!==immersionDay())reset();
-        if(!scan){if(!document.body)return;scan=readingNodes(document.body);dirty=false;}
+        if(scan&&scanRevision!==treeRevision){scan.return(undefined);scan=undefined;scanEntries.clear();}
+        if(!scan){
+            if(!document.body)return;
+            scan=readingNodes(document.body);scanOrdinals=new PageWordOrdinals();scanEntries=new Map();
+            scanRevision=treeRevision;dirty=false;
+        }
         const start=performance.now();
-        try {
-            for(let i=0;i<700&&performance.now()-start<12;i++) {
+        try{
+            for(let i=0;i<700&&performance.now()-start<12;i++){
                 const next=scan.next();
-                if(next.done){scan=undefined;void flush();if(dirty)schedule();return;}
+                if(next.done){
+                    scan=undefined;
+                    // Never publish ordinals assembled across structural revisions.
+                    if(scanRevision===treeRevision){
+                        for(const [key,entry] of scanEntries)if(!seen.has(key)&&!pending.has(key))pending.set(key,entry);
+                    }else dirty=true;
+                    scanEntries.clear();void flush();if(dirty)schedule();return;
+                }
                 if(next.value)examine(next.value);
             }
-            void flush();timer=window.setTimeout(run,16);
-        } catch(error) {
+            timer=window.setTimeout(run,16);
+        }catch(error){
             console.warn('[FluentRead] 英语遇见扫描失败',error);clearScan();void flush();
         }
     }
@@ -136,12 +148,27 @@ export function mountEnglishImmersion(signal:AbortSignal):void {
     }
     function cancelClick(){if(clickTimer!==undefined)window.clearTimeout(clickTimer);clickTimer=undefined;}
     const wake=()=>schedule();
-    const route=()=>{reset();schedule();};
+    const route=()=>{currentPage=immersionPageIdentity(location.href);reset();schedule();};
+    function ownUi(node:Node):boolean{
+        const element=node instanceof Element?node:node.parentElement;
+        return Boolean(element?.closest('[data-fluent-read-ui],[id^="fluent-read-"]'));
+    }
+    const changed=(records:MutationRecord[])=>{
+        const relevant=records.some(record=>{
+            if(ownUi(record.target))return false;
+            if(record.type==='childList'){
+                const nodes=[...record.addedNodes,...record.removedNodes];
+                return nodes.some(node=>!ownUi(node));
+            }
+            return true;
+        });
+        if(relevant){treeRevision++;schedule();}
+    };
     const sync=()=>{
         const enabled=!signal.aborted&&config.englishImmersionEnabled&&config.on!==false;
         if(enabled===active)return;
         active=enabled;
-        if(active&&!privateContext){observer=new MutationObserver(wake);observer.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','style','class','aria-hidden']});schedule();}
+        if(active&&!privateContext){observer=new MutationObserver(changed);observer.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','style','class','aria-hidden']});schedule();}
         else if(!active){observer?.disconnect();observer=undefined;cancelClick();reset();}
     };
     document.addEventListener('click',handleClick,{signal});
@@ -151,6 +178,7 @@ export function mountEnglishImmersion(signal:AbortSignal):void {
     window.addEventListener('resize',wake,{passive:true,signal});
     document.addEventListener('visibilitychange',wake,{signal});
     document.addEventListener('fluentread-route-change',route,{signal});
+    document.addEventListener('fluentread-translation-started',wake,{signal});
     const unsubscribe=subscribeConfig(sync);
     signal.addEventListener('abort',()=>{active=false;unsubscribe();observer?.disconnect();cancelClick();reset();},{once:true});
     sync();

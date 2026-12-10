@@ -5,8 +5,9 @@ import {isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {IMMERSION_BATCH_MAX, IMMERSION_MESSAGE, type ImmersionOccurrence} from './model';
 import {ImmersionRepository, type SavedWord} from './repository';
+import {isPageWordOrdinal,immersionPageIdentity} from './pageOccurrences';
 interface SenderContext {sender?: {id?:string;url?:string;tab?:{id?:number;incognito?:boolean}}}
-interface Message {type:string;action?:unknown;word?:unknown;entries?:unknown;options?:unknown;levels?:unknown}
+interface Message {type:string;action?:unknown;word?:unknown;entries?:unknown;options?:unknown;levels?:unknown;pageIdentity?:unknown}
 export function createEnglishImmersionHandler<T extends SenderContext>(dependencies:{
     trustedSettings: (sender:T['sender'])=>boolean;
     saved:()=>Promise<readonly SavedWord[]>;
@@ -33,6 +34,7 @@ export function createEnglishImmersionHandler<T extends SenderContext>(dependenc
                 }
                 if(message.action==='export') return {success:true,data:await db().exportData()};
                 if(message.action==='clear') {await db().clear();return {success:true};}
+                if(message.action==='clearEncounters') {await db().clearEncounters();return {success:true};}
                 if(message.action==='importLevels') {
                     if(!Array.isArray(message.levels)||message.levels.length>100_000) throw new Error('词汇等级表过大');
                     const rows=message.levels.filter((row):row is {word:string;level:string}=>Boolean(row&&typeof row==='object'&&typeof row.word==='string'&&typeof row.level==='string'));
@@ -44,7 +46,9 @@ export function createEnglishImmersionHandler<T extends SenderContext>(dependenc
                 ||isExtensionDisabledOnSite(sender.url,config.disabledExtensionDomains)) return {success:false,error:'学习模式未启用'};
             if(message.action==='observe') {
                 if(!Array.isArray(message.entries)||message.entries.length>IMMERSION_BATCH_MAX) throw new Error('遇见统计批次无效');
-                const entries=message.entries.filter((row):row is ImmersionOccurrence=>Boolean(row&&typeof row==='object'&&typeof row.key==='string'&&typeof row.surface==='string'&&row.surface.length<=64));
+                // Reject a batch from a previous SPA route or an old key-based content script.
+                if(message.pageIdentity!==immersionPageIdentity(sender.url))return {success:false,error:'页面已切换或统计协议已更新，请刷新页面'};
+                const entries=message.entries.filter((row):row is ImmersionOccurrence=>Boolean(row&&typeof row==='object'&&isPageWordOrdinal(row.ordinal)&&typeof row.surface==='string'&&row.surface.length<=64));
                 const page=await db().pageKey(sender.url);
                 await db().record(page,entries);
                 return {success:true};

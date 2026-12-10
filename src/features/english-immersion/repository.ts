@@ -6,14 +6,14 @@ import {
     type ImmersionWord, type ImmersionWordView, type ImmersionOccurrence, type ImmersionLevel, type ImmersionSummary,
 } from './model';
 interface Daily {id: string; day: string; word: string; seen: number; lookups: number; hoverLookups?:number}
-interface Seen {id: string; day: string}
-interface Page {id: string}
+import {immersionPageIdentity,isPageWordOrdinal,mergePageOccurrences,type OccurrenceRange} from './pageOccurrences';
+/** Missing ranges denotes a pre-v2 page whose original occurrence count is unknowable. */
+interface Page {id: string; ranges?:OccurrenceRange[]}
 interface Level {word: string; levels: ImmersionLevel[]}
 interface Meta {id: string; value: string}
 export class ImmersionDatabase extends Dexie {
     words!: Table<ImmersionWord, string>;
     daily!: Table<Daily, string>;
-    seen!: Table<Seen, string>;
     pages!: Table<Page, string>;
     levels!: Table<Level, string>;
     meta!: Table<Meta, string>;
@@ -21,63 +21,80 @@ export class ImmersionDatabase extends Dexie {
         super(name);
         this.version(1).stores({words: '&word,seen,lookups,lastSeen,lastLookup', daily: '&id,day,word',
             seen: '&id,day', pages: '&id', levels: '&word', meta: '&id'});
+        // Only the obsolete three-day dedup table is dropped. Existing totals, lookup
+        // history, vocabulary levels and the per-word page ledger are retained.
+        this.version(2).stores({seen:null});
     }
 }
 export interface SavedWord {term: string; sourceLanguage: string; status?: string}
 export class ImmersionRepository {
-    private lastPrune = '';
     constructor(readonly db = new ImmersionDatabase()) {}
     /** 页面地址只用于带本机随机盐的 SHA-256；不保存原始地址、标题、整句或查询参数。 */
     async pageKey(address: string): Promise<string> {
-        const url = new URL(address);
+        const identity=immersionPageIdentity(address);
         const salt = await this.db.transaction('rw', this.db.meta, async () => {
             const previous = await this.db.meta.get('salt');
             if (previous) return previous.value;
             const value = crypto.randomUUID();
             await this.db.meta.put({id:'salt', value}); return value;
         });
-        const route = url.hash.startsWith('#/') || url.hash.startsWith('#!/') ? url.hash.split('?')[0] : '';
-        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + '|' + url.origin + url.pathname + route));
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + '|' + identity));
         return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2,'0')).join('');
     }
+
     async record(page: string, input: readonly ImmersionOccurrence[], now = Date.now()): Promise<void> {
-        const day = immersionDay(new Date(now));
-        const valid = new Map<string, {word:string; surface:string}>();
-        for (const entry of input.slice(0, IMMERSION_BATCH_MAX)) {
-            const word = immersionLemma(entry.surface);
-            if (word && /^[a-f0-9]{16}$/u.test(entry.key)) valid.set(day + '|' + page + '|' + entry.key, {word, surface:entry.surface.toLowerCase()});
+        const day=immersionDay(new Date(now));
+        const groups=new Map<string,Map<number,string>>();
+        for(const entry of input.slice(0,IMMERSION_BATCH_MAX)){
+            const word=immersionLemma(entry.surface);
+            if(!word||!isPageWordOrdinal(entry.ordinal))continue;
+            const ordinals=groups.get(word)||new Map<number,string>();
+            ordinals.set(entry.ordinal,entry.surface.toLowerCase());groups.set(word,ordinals);
         }
-        if (!valid.size) return;
-        await this.db.transaction('rw', [this.db.words, this.db.daily, this.db.seen, this.db.pages], async () => {
-            const ids = [...valid.keys()];
-            const exists = await this.db.seen.bulkGet(ids);
-            const fresh = ids.filter((_, index) => !exists[index]);
-            const grouped = new Map<string, string[]>();
-            for (const id of fresh) {
-                const {word,surface} = valid.get(id)!;
-                const forms = grouped.get(word) || []; forms.push(surface); grouped.set(word,forms);
+        if(!groups.size)return;
+        await this.db.transaction('rw',[this.db.words,this.db.daily,this.db.pages],async()=>{
+            const words=[...groups.keys()];
+            const pageIds=words.map(word=>word+'|'+page);
+            const pages=await this.db.pages.bulkGet(pageIds);
+            const updates:Array<{word:string;page:Page;forms:string[];newPage:boolean}>=[];
+            for(const [index,word] of words.entries()){
+                const previous=pages[index];
+                // Legacy rows have no trustworthy ordinal history. Conservatively
+                // freeze those page+word counts; do not guess or double-count them.
+                // The optional encounter-only reset allows a clean recount.
+                if(previous&&previous.ranges===undefined)continue;
+                const ordinals=groups.get(word)!;
+                const merged=mergePageOccurrences(previous?.ranges||[],[...ordinals.keys()]);
+                if(!merged.fresh.length)continue;
+                updates.push({word,page:{id:pageIds[index],ranges:merged.ranges},
+                    forms:merged.fresh.map(ordinal=>ordinals.get(ordinal)!),newPage:!previous});
             }
-            const words = [...grouped.keys()];
-            const previous = await this.db.words.bulkGet(words);
-            const dailyIds = words.map(word => day + '|' + word);
-            const daily = await this.db.daily.bulkGet(dailyIds);
-            const pageIds = words.map(word => word + '|' + page);
-            const pages = await this.db.pages.bulkGet(pageIds);
-            await this.db.words.bulkPut(words.map((word,i) => {
-                const row = previous[i] || emptyImmersionWord(word);
-                const forms = grouped.get(word)!;
-                return {...row, seen: row.seen + forms.length, lastSeen: Math.max(row.lastSeen,now),
-                    pages: row.pages + (pages[i] ? 0 : 1), forms: forms.reduce(appendImmersionForm,row.forms)};
+            if(!updates.length)return;
+            const prior=await this.db.words.bulkGet(updates.map(row=>row.word));
+            const dailyIds=updates.map(row=>day+'|'+row.word);
+            const daily=await this.db.daily.bulkGet(dailyIds);
+            await this.db.words.bulkPut(updates.map(({word,forms,newPage},index)=>{
+                const row=prior[index]||emptyImmersionWord(word);
+                return {...row,seen:row.seen+forms.length,lastSeen:Math.max(row.lastSeen,now),
+                    pages:row.pages+(newPage?1:0),forms:forms.reduce(appendImmersionForm,row.forms)};
             }));
-            await this.db.daily.bulkPut(words.map((word,i) => ({id:dailyIds[i],day,word,
-                seen:(daily[i]?.seen || 0) + grouped.get(word)!.length, lookups:daily[i]?.lookups || 0,hoverLookups:daily[i]?.hoverLookups||0})));
-            await this.db.seen.bulkPut(fresh.map(id => ({id,day})));
-            await this.db.pages.bulkPut(pageIds.filter((_,i)=>!pages[i]).map(id=>({id})));
+            await this.db.daily.bulkPut(updates.map(({word,forms},index)=>({id:dailyIds[index],day,word,
+                seen:(daily[index]?.seen||0)+forms.length,lookups:daily[index]?.lookups||0,hoverLookups:daily[index]?.hoverLookups||0})));
+            await this.db.pages.bulkPut(updates.map(row=>row.page));
         });
-        if (this.lastPrune !== day) {
-            this.lastPrune = day;
-            await this.db.seen.where('day').below(recentImmersionDays(3,new Date(now))[0]).delete();
-        }
+    }
+    /** Reset only passive encounter counts. Manual/hover lookups, dictionary levels,
+     * the salted page identity and the original vocabulary book are not cleared. */
+    async clearEncounters():Promise<void>{
+        await this.db.transaction('rw',[this.db.words,this.db.daily,this.db.pages],async()=>{
+            const words=await this.db.words.toArray(),daily=await this.db.daily.toArray();
+            await this.db.words.bulkDelete(words.filter(row=>!row.lookups&&!row.hoverLookups).map(row=>row.word));
+            await this.db.words.bulkPut(words.filter(row=>row.lookups||row.hoverLookups)
+                .map(row=>({...row,seen:0,pages:0,lastSeen:0})));
+            await this.db.daily.bulkDelete(daily.filter(row=>!row.lookups&&!row.hoverLookups).map(row=>row.id));
+            await this.db.daily.bulkPut(daily.filter(row=>row.lookups||row.hoverLookups).map(row=>({...row,seen:0})));
+            await this.db.pages.clear();
+        });
     }
     async lookup(surface: string, now = Date.now(), kind:'manual'|'hover'='manual'): Promise<ImmersionWordView> {
         const word = immersionLemma(surface);
@@ -142,9 +159,8 @@ export class ImmersionRepository {
         return {format:'fluentread-english-immersion',version:1,exportedAt:new Date().toISOString(),words,daily,levels};
     }
     async clear(): Promise<void> {
-        await this.db.transaction('rw',[this.db.words,this.db.daily,this.db.seen,this.db.pages,this.db.levels,this.db.meta],async()=>{
-            await Promise.all([this.db.words.clear(),this.db.daily.clear(),this.db.seen.clear(),this.db.pages.clear(),this.db.levels.clear(),this.db.meta.clear()]);
+        await this.db.transaction('rw',[this.db.words,this.db.daily,this.db.pages,this.db.levels,this.db.meta],async()=>{
+            await Promise.all([this.db.words.clear(),this.db.daily.clear(),this.db.pages.clear(),this.db.levels.clear(),this.db.meta.clear()]);
         });
-        this.lastPrune='';
     }
 }

@@ -19,7 +19,7 @@ export interface ImmersionWordView extends ImmersionWord {
     levels: ImmersionLevel[];
     status?: string;
 }
-export interface ImmersionOccurrence { key: string; surface: string }
+export interface ImmersionOccurrence { ordinal: number; surface: string }
 export interface ImmersionDay {day: string; seen: number; lookups: number; hoverLookups: number; unique: number}
 export interface ImmersionSummary {
     words: ImmersionWordView[];

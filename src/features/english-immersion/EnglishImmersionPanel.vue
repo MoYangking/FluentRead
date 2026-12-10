@@ -12,7 +12,7 @@
       <label><input type="checkbox" :checked="settings.free" @change="save({englishImmersionUseFreeTranslation:($event.target as HTMLInputElement).checked})"> 使用 FluentRead 免费翻译组合（关闭则使用已有服务）</label>
       <label><input type="checkbox" :checked="settings.autoSave" @change="save({englishImmersionAutoSave:($event.target as HTMLInputElement).checked})"> 主动右键查询并获得释义后，将新单词自动收藏</label>
     </fieldset>
-    <p class="fr-immersion-note">遇见 = 词进入前台可视区域；同一天同一页面相同文字位置只计一次。右键查询与成功显示中文释义的悬停查询分别统计；同一位置短时间重复悬停不重复计数。词形合并采用保守规则；掌握状态来自原有生词本复习。统计不保存网页地址原文、标题或整页内容，不在无痕窗口记录。</p>
+    <p class="fr-immersion-note">遇见 = 词首次进入前台可视区域。同一页面同一个词的第 1、2、3 次出现分别计数，刷新、重新翻译、跨日访问或多标签页不会重复累计。今日表示今天首次新增的遇见次数。右键查询与成功显示中文释义的悬停查询分别统计；同一位置短时间重复悬停不重复计数。词形合并采用保守规则；掌握状态来自原有生词本复习。统计不保存网页地址原文、标题或整页内容，不在无痕窗口记录。</p>
     <p v-if="saveError" role="alert">{{ saveError }}</p>
     <p v-else-if="saveMessage" role="status" class="fr-immersion-save-status">{{saveMessage}}</p>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -22,7 +22,7 @@
       <div><strong>{{summary.mastered}}</strong>已掌握</div>
     </div>
     <h3>最近七天</h3>
-    <table v-if="summary"><thead><tr><th>日期</th><th>遇见</th><th>不同单词</th><th>右键</th><th>悬停</th></tr></thead>
+    <table v-if="summary"><thead><tr><th>日期</th><th>新增遇见</th><th>不同单词</th><th>右键</th><th>悬停</th></tr></thead>
       <tbody><tr v-for="day in summary.days" :key="day.day"><td>{{day.day}}</td><td>{{day.seen}}</td><td>{{day.unique}}</td><td>{{day.lookups}}</td><td>{{day.hoverLookups}}</td></tr></tbody></table>
     <h3>词汇记录</h3>
     <div class="fr-immersion-actions">
@@ -31,7 +31,7 @@
       <select v-model="level" aria-label="词汇等级" @change="reloadFirst"><option value="">全部等级</option><option v-for="item in IMMERSION_LEVELS" :key="item">{{item}}</option></select>
       <button type="button" @click="refresh">刷新</button>
     </div>
-    <table v-if="summary"><thead><tr><th>词汇</th><th>遇见</th><th>今日</th><th>右键</th><th>悬停</th><th>网页</th><th>等级</th><th>状态</th></tr></thead>
+    <table v-if="summary"><thead><tr><th>词汇</th><th>遇见</th><th>今日新增</th><th>右键</th><th>悬停</th><th>网页</th><th>等级</th><th>状态</th></tr></thead>
       <tbody><tr v-for="row in summary.words" :key="row.word"><td><strong>{{row.word}}</strong><small>{{row.forms.join(', ')}}</small></td>
         <td>{{row.seen}}</td><td>{{row.today}}</td><td>{{row.lookups}}</td><td>{{row.hoverLookups||0}}</td><td>{{row.pages}}</td><td>{{row.levels.join(', ')||'—'}}</td><td>{{statusLabel(row.status)}}</td></tr>
       <tr v-if="!summary.words.length"><td colspan="8">还没有匹配的记录</td></tr></tbody></table>
@@ -41,10 +41,12 @@
       <button type="button" :disabled="offset+100>=summary.total" @click="offset+=100;refresh()">下一页</button>
     </div>
     <h3>本地数据管理</h3>
+    <p class="fr-immersion-note">旧版本已累计的遇见次数原样保留；旧网页的已记录单词采用保守冻结，避免再次计数。如希望按新规则重新统计，可仅重置遇见统计，再刷新已打开的网页。悬停、右键查询、等级表及生词本不受影响。</p>
     <p>可导入有权使用的 CET-4、CET-6 或 CEFR 词汇表 CSV（每行 word,level）。未导入词库的词不猜测等级。</p>
     <div class="fr-immersion-actions">
       <label>导入等级表 <input type="file" accept=".csv,.txt" @change="importLevels"></label>
       <button type="button" @click="exportData">导出 JSON</button>
+      <button type="button" @click="clearEncounters">仅重置遇见统计</button>
       <button type="button" @click="clearData">清空统计及等级表</button>
     </div>
   </section>
@@ -115,6 +117,10 @@ async function exportData(){
         const link=document.createElement('a');link.href=url;link.download='fluentread-english-immersion.json';link.click();
         window.setTimeout(()=>URL.revokeObjectURL(url),1000);
     }catch(cause){error.value=String(cause);}
+}
+async function clearEncounters(){
+    if(!window.confirm('仅清空遇见次数、每日新增遇见及页面去重记录？原有悬停、右键查询、词汇等级和生词本均保留。操作后请刷新已打开的网页。'))return;
+    try{await send('clearEncounters');reloadFirst();}catch(cause){error.value=String(cause);}
 }
 async function clearData(){
     if(!window.confirm('清空全部英语遇见、查询统计及导入的等级表？原有生词本和复习记录不受影响。'))return;

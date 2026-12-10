@@ -13,7 +13,7 @@ const profile=fs.mkdtempSync(path.join(os.tmpdir(),'fr-immersion-'));
 const extensionDir=path.resolve('.output/chrome-mv3');
 const server=http.createServer((_req,res)=>{
     res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});
-    res.end("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>Immersion fixture</title><style>body{font:24px/1.5 Arial,sans-serif;padding:32px}p{margin:12px 0}button,input{font:24px Arial,sans-serif}section{margin:18px 0}#long{white-space:nowrap;overflow:hidden;width:550px}#nocaret{user-select:none}#passthrough span{pointer-events:none}#dynamic{display:inline-block}</style></head><body><main><p id=\"translated\">科技发展持续进步</p><p id=\"native\">Architecture</p><nav><button id=\"menu\" style=\"user-select:none\">系统设置</button> <a id=\"link\" href=\"#fixture\" style=\"user-select:none\">服务管理</a> <input id=\"value-button\" type=\"button\" value=\"提交申请\"></nav><p id=\"nocaret\" translate=\"no\">Navigation</p><p id=\"passthrough\" translate=\"no\"><span>Accessibility</span></p><p id=\"aria-visible\" aria-hidden=\"true\" translate=\"no\">Visibility</p><p id=\"mixed\" translate=\"no\">中文Development进展</p><p id=\"fallback\" translate=\"no\">Resilience</p><div id=\"shadow-host\" translate=\"no\"></div><div id=\"slotted-host\" translate=\"no\"><span id=\"slotted\">Collaboration</span></div><p id=\"long\" translate=\"no\"></p><p id=\"dynamic\" translate=\"no\">Innovation</p><p id=\"selection-source\" translate=\"no\">Reference selection</p><input id=\"editable\" value=\"Privateword\"><input id=\"password\" type=\"password\" value=\"Secretword\"></main><script>document.querySelector(\"#shadow-host\").attachShadow({mode:\"open\"}).innerHTML=\"<span id=shadow-word style=user-select:none>Interface</span>\";document.querySelector(\"#slotted-host\").attachShadow({mode:\"open\"}).innerHTML=\"<slot></slot>\";document.querySelector(\"#long\").textContent=\"Knowledge \"+\"remaining text \".repeat(3000);document.querySelector(\"#nocaret\").addEventListener(\"pointermove\",e=>e.stopPropagation());</script></body></html>");
+    res.end("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>Immersion fixture</title><style>body{font:24px/1.5 Arial,sans-serif;padding:32px}p{margin:12px 0}button,input{font:24px Arial,sans-serif}section{margin:18px 0}#long{white-space:nowrap;overflow:hidden;width:550px}#nocaret{user-select:none}#passthrough span{pointer-events:none}#dynamic{display:inline-block}</style></head><body><main><p id=\"translated\">科技发展持续进步</p><p id=\"native\">Architecture</p><p id=\"dedup\">反复坚持练习</p><nav><button id=\"menu\" style=\"user-select:none\">系统设置</button> <a id=\"link\" href=\"#fixture\" style=\"user-select:none\">服务管理</a> <input id=\"value-button\" type=\"button\" value=\"提交申请\"></nav><p id=\"nocaret\" translate=\"no\">Navigation</p><p id=\"passthrough\" translate=\"no\"><span>Accessibility</span></p><p id=\"aria-visible\" aria-hidden=\"true\" translate=\"no\">Visibility</p><p id=\"mixed\" translate=\"no\">中文Development进展</p><p id=\"fallback\" translate=\"no\">Resilience</p><div id=\"shadow-host\" translate=\"no\"></div><div id=\"slotted-host\" translate=\"no\"><span id=\"slotted\">Collaboration</span></div><p id=\"long\" translate=\"no\"></p><p id=\"dynamic\" translate=\"no\">Innovation</p><p id=\"selection-source\" translate=\"no\">Reference selection</p><input id=\"editable\" value=\"Privateword\"><input id=\"password\" type=\"password\" value=\"Secretword\"></main><script>document.querySelector(\"#shadow-host\").attachShadow({mode:\"open\"}).innerHTML=\"<span id=shadow-word style=user-select:none>Interface</span>\";document.querySelector(\"#slotted-host\").attachShadow({mode:\"open\"}).innerHTML=\"<slot></slot>\";document.querySelector(\"#long\").textContent=\"Knowledge \"+\"remaining text \".repeat(3000);document.querySelector(\"#nocaret\").addEventListener(\"pointermove\",e=>e.stopPropagation());</script></body></html>");
 });
 async function main(){
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -38,7 +38,7 @@ async function main(){
                     // Keep any structural delimiters from the native plain/rich translation protocol.
                     return new Response(JSON.stringify(payload.map(item=>{
                         const source=typeof item==='string'?item:String(item.Text||item.text||'');
-                        const mapping={'科技发展持续进步':'Development','系统设置':'Configuration','服务管理':'Management','提交申请':'Submit application'};
+                        const mapping={'科技发展持续进步':'Development','反复坚持练习':'Perseverance perseverance perseverance','系统设置':'Configuration','服务管理':'Management','提交申请':'Submit application'};
                         let translated=source;
                         for(const [original,value] of Object.entries(mapping))translated=translated.replaceAll(original,value);
                         translated=translated.replace(/\p{Script=Han}+/gu,'Development');
@@ -158,6 +158,53 @@ async function main(){
         assert.deepEqual(errors,[]);
         console.log('PASS: translated closed-shadow text, native English text, real dictionary message route and no page errors');
         await cdp.detach();
+
+        // Read real persisted counts through the trusted options-page background API.
+        async function readSeen(word){
+            return options.evaluate(async term=>{
+                const reply=await chrome.runtime.sendMessage({type:'fluentReadEnglishImmersion',action:'summary',options:{search:term,limit:10}});
+                if(!reply?.success)throw new Error(reply?.error||'statistics read failed');
+                return reply.data.words.find(row=>row.word===term)?.seen||0;
+            },word);
+        }
+        async function awaitSeen(word,count){
+            const deadline=Date.now()+20000;let seen=0;
+            while(Date.now()<deadline){seen=await readSeen(word);if(seen===count)return;await new Promise(r=>setTimeout(r,150));}
+            assert.equal(seen,count,word+' occurrence count');
+        }
+        async function openDedupPage(url){
+            await page.goto(url,{waitUntil:'domcontentloaded'});
+            await page.bringToFront();
+            const slot=page.locator('#dedup .fluent-read-single-slot[lang=en]');
+            await slot.waitFor({timeout:60000});
+            await slot.scrollIntoViewIfNeeded();
+            assert.match(await slot.getAttribute('aria-label'),/Perseverance perseverance perseverance/i);
+            return slot;
+        }
+        const url='http://127.0.0.1:'+server.address().port+'/';
+        const slot=await openDedupPage(url);
+        await awaitSeen('perseverance',3);
+        await slot.click();
+        await page.waitForTimeout(650);
+        await slot.click();
+        await page.waitForTimeout(750);
+        assert.equal(await readSeen('perseverance'),3);
+        // Opening the same URL anew and remounting its translated DOM must be idempotent.
+        await openDedupPage(url+'?utm_source=repeat#anchor');
+        await page.evaluate(()=>{const p=document.createElement('p');p.id='dedup-probe';p.setAttribute('translate','no');p.textContent='Recountprobe';document.querySelector('#dedup').after(p);});
+        await page.locator('#dedup-probe').scrollIntoViewIfNeeded();
+        await awaitSeen('recountprobe',1);
+        assert.equal(await readSeen('perseverance'),3);
+        await page.evaluate(()=>{const p=document.createElement('p');p.setAttribute('translate','no');p.id='extra';p.textContent='Perseverance';document.querySelector('#dedup').after(p);});
+        await page.locator('#extra').scrollIntoViewIfNeeded();
+        await awaitSeen('perseverance',4);
+        await openDedupPage(url+'second');
+        await awaitSeen('perseverance',7);
+        await openDedupPage(url+'second');
+        await page.waitForTimeout(1000);
+        assert.equal(await readSeen('perseverance'),7);
+        console.log('PASS: three occurrences once per page, restore/retranslate, repeated visits, new occurrence and another page');
+
     }finally{
         await context?.close();
         await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
